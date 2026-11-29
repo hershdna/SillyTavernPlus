@@ -1,10 +1,12 @@
 import { wireViewer } from './ui-controls.js';
 import { installCustomOrderFetchHook, wireGallery } from './gallery-controls.js';
 import { isGalleryEnabled } from './settings.js';
+import { getContext } from '/scripts/st-context.js';
 
 const PERFORMANCE_NOTICE = 'Open the full gallery in Character Library for better performance';
 const TOPBAR_BUTTON_ID = 'stplus-gallery-topbar-button';
 let performanceNoticeShown = false;
+let galleryFolderOpenInProgress = false;
 
 function isPerformanceNotice(value) {
   return String(value ?? '').includes(PERFORMANCE_NOTICE);
@@ -62,7 +64,7 @@ function applyGalleryTitle() {
 }
 
 function hasActiveGalleryTarget() {
-  const context = window.SillyTavern?.getContext?.();
+  const context = getContext();
   const characterId = Number(context?.characterId);
   return Boolean(String(context?.groupId || '').trim()) || Number.isInteger(characterId) && characterId >= 0;
 }
@@ -73,7 +75,56 @@ function notifyGalleryTargetRequired() {
   else console.info(`[SillyTavernPlus Gallery] ${message}`);
 }
 
-function openGalleryFromTopbar() {
+function getActiveGalleryFolder() {
+  const context = getContext();
+  if (!context) return '';
+  if (String(context.groupId || '').trim()) return String(context.groupId);
+  const characterId = Number(context.characterId);
+  const character = Number.isInteger(characterId) && characterId >= 0 ? context.characters?.[characterId] : null;
+  if (!character) return '';
+  return String(context.extensionSettings?.gallery?.folders?.[character.avatar] || character.name || '');
+}
+
+function getRequestHeaders() {
+  return getContext()?.getRequestHeaders?.() ?? { 'Content-Type': 'application/json' };
+}
+
+async function requestGalleryFolder(action, folder) {
+  const response = await fetch(`/api/plugins/stplus-gallery/storage/${action}`, {
+    method: 'POST', headers: getRequestHeaders(), body: JSON.stringify({ folder }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const error = new Error(data.error || 'Could not check the gallery folder.');
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
+async function confirmExternalGalleryFolder() {
+  const folder = getActiveGalleryFolder();
+  if (!folder) return true;
+  try {
+    const status = await requestGalleryFolder('folder-status', folder);
+    if (!status.external || status.exists) return true;
+    return window.confirm(`The external gallery folder "${folder}" does not exist. Create it now?`)
+      ? (await requestGalleryFolder('create-folder', folder)).exists
+      : false;
+  } catch (error) {
+    // An unavailable/outdated optional server plugin must never block native Gallery.
+    if (error?.status === 404) {
+      console.warn('[SillyTavernPlus Gallery] Folder preflight unavailable', error);
+      return true;
+    }
+    const message = error?.message || 'Could not create the external gallery folder.';
+    if (typeof window.toastr?.error === 'function') window.toastr.error(message);
+    else console.error(`[SillyTavernPlus Gallery] ${message}`);
+    return false;
+  }
+}
+
+async function openGalleryFromTopbar() {
   // Native Gallery calls /api/images/list with an undefined folder while on
   // the welcome page. The server correctly returns an error object, but core
   // Gallery assumes an array and crashes trying to iterate it.
@@ -82,24 +133,32 @@ function openGalleryFromTopbar() {
     return;
   }
 
-  // The core Gallery extension owns the actual gallery-opening routine. Use
-  // its existing action so the toolbar button stays compatible with ST.
-  const galleryAction = document.querySelector('#show_gallery_wand_button');
-  if (galleryAction instanceof HTMLElement) {
-    galleryAction.click();
-    return;
-  }
+  if (galleryFolderOpenInProgress) return;
+  galleryFolderOpenInProgress = true;
+  try {
+    if (!await confirmExternalGalleryFolder()) return;
 
-  // Older ST builds expose the same action through the character-management
-  // dropdown instead of the extensions menu.
-  const management = document.querySelector('#char-management-dropdown');
-  const galleryOption = management?.querySelector('#show_char_gallery');
-  if (!(management instanceof HTMLSelectElement) || !galleryOption) return;
-  const previous = management.value;
-  management.value = 'show_char_gallery';
-  management.dispatchEvent(new Event('change', { bubbles: true }));
-  if (previous && previous !== 'show_char_gallery') {
-    setTimeout(() => { management.value = previous; }, 0);
+    // The core Gallery extension owns the actual gallery-opening routine. Use
+    // its existing action so the toolbar button stays compatible with ST.
+    const galleryAction = document.querySelector('#show_gallery_wand_button');
+    if (galleryAction instanceof HTMLElement) {
+      galleryAction.click();
+      return;
+    }
+
+    // Older ST builds expose the same action through the character-management
+    // dropdown instead of the extensions menu.
+    const management = document.querySelector('#char-management-dropdown');
+    const galleryOption = management?.querySelector('#show_char_gallery');
+    if (!(management instanceof HTMLSelectElement) || !galleryOption) return;
+    const previous = management.value;
+    management.value = 'show_char_gallery';
+    management.dispatchEvent(new Event('change', { bubbles: true }));
+    if (previous && previous !== 'show_char_gallery') {
+      setTimeout(() => { management.value = previous; }, 0);
+    }
+  } finally {
+    galleryFolderOpenInProgress = false;
   }
 }
 

@@ -71,15 +71,27 @@ test('external media URLs point to the integrated server component', async () =>
 test('automatic external folder links exclude the native gallery root', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stplus-gallery-test-'));
     const external = fs.mkdtempSync(path.join(os.tmpdir(), 'stplus-gallery-external-'));
+    const linkedTarget = fs.mkdtempSync(path.join(os.tmpdir(), 'stplus-gallery-linked-'));
+    const linkedChild = path.join(external, 'linked-junction');
+    const redirectedSource = path.join(root, 'redirected-external-source');
     try {
         fs.mkdirSync(path.join(root, 'Character', 'native-child'), { recursive: true });
         fs.mkdirSync(path.join(external, 'linked-child'));
-        const folders = await galleryServer.listGallerySourceFolders(root, 'Character', [external]);
-        assert.deepEqual(folders, [path.join(external, 'linked-child')]);
+        fs.symlinkSync(linkedTarget, linkedChild, process.platform === 'win32' ? 'junction' : 'dir');
+        // A configured source can itself be a redirected/junction directory.
+        fs.symlinkSync(external, redirectedSource, process.platform === 'win32' ? 'junction' : 'dir');
+        const folders = await galleryServer.listGallerySourceFolders(root, 'Character', [redirectedSource]);
+        assert.deepEqual(folders, [
+            path.join(redirectedSource, 'linked-child'),
+            path.join(redirectedSource, 'linked-junction'),
+        ]);
         assert.doesNotMatch(folders.join('\n'), /native-child/);
     } finally {
+        if (fs.lstatSync(redirectedSource, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(redirectedSource);
+        if (fs.lstatSync(linkedChild, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(linkedChild);
         fs.rmSync(root, { recursive: true, force: true });
         fs.rmSync(external, { recursive: true, force: true });
+        fs.rmSync(linkedTarget, { recursive: true, force: true });
     }
 });
 

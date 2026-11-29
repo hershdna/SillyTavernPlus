@@ -127,4 +127,26 @@ function restoreStorage(imagesRoot) {
   return getStorage(imagesRoot);
 }
 
-module.exports = { getStorage, setStorage, restoreStorage };
+function getGalleryFolderStatus(imagesRoot, folder) {
+  if (typeof folder !== 'string' || !folder || folder === '.' || folder === '..'
+    || path.basename(folder) !== folder || /[\\/\0]/.test(folder)) {
+    throw new Error('Invalid gallery folder.');
+  }
+  const storage = getStorage(imagesRoot);
+  const directory = path.join(locations(imagesRoot).root, folder);
+  const entry = stat(directory);
+  return {
+    external: storage.external,
+    folder,
+    exists: Boolean(entry?.isDirectory()),
+  };
+}
+
+function createGalleryFolder(imagesRoot, folder) {
+  const status = getGalleryFolderStatus(imagesRoot, folder);
+  if (!status.external) throw new Error('Gallery storage is not redirected.');
+  if (!status.exists) fs.mkdirSync(path.join(locations(imagesRoot).root, folder), { recursive: false });
+  return getGalleryFolderStatus(imagesRoot, folder);
+}
+
+module.exports = { getStorage, setStorage, restoreStorage, getGalleryFolderStatus, createGalleryFolder };

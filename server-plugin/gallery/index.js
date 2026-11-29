@@ -4,9 +4,9 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { version } = require('./package.json');
-const { getStorage, setStorage, restoreStorage } = require('./storage.js');
+const { getStorage, setStorage, restoreStorage, getGalleryFolderStatus, createGalleryFolder } = require('./storage.js');
 
-const CAPABILITIES = ['archive', 'open-folder', 'external-media', 'source-folders', 'gallery-storage'];
+const CAPABILITIES = ['archive', 'open-folder', 'external-media', 'source-folders', 'gallery-storage', 'gallery-folder-preflight'];
 const USABLE_MEDIA_EXTENSIONS = new Set([
   '.bmp', '.gif', '.jfif', '.jpeg', '.jpg', '.png', '.webp',
   '.mov', '.mp4', '.webm',
@@ -136,9 +136,15 @@ async function collectSubdirectories(directory, folders, seen, limit = 2000) {
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     if (folders.length >= limit) break;
-    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.toLowerCase() === 'deprecated') continue;
+    if ((!entry.isDirectory() && !entry.isSymbolicLink()) || entry.name.toLowerCase() === 'deprecated') continue;
     const child = path.resolve(directory, entry.name);
-    const key = process.platform === 'win32' ? child.toLowerCase() : child;
+    // Source folders may be organized with Windows junctions or directory
+    // symlinks. Follow one direct child link, but never recurse: this keeps
+    // automatic discovery finite while allowing intentional media links.
+    const target = await fs.promises.realpath(child).catch(() => null);
+    const targetStat = target ? await fs.promises.stat(target).catch(() => null) : null;
+    if (!targetStat?.isDirectory()) continue;
+    const key = process.platform === 'win32' ? target.toLowerCase() : target;
     if (seen.has(key)) continue;
     seen.add(key);
     folders.push(child);
@@ -174,6 +180,21 @@ async function init(router) {
         return response.json(result);
       } catch (error) {
         console.error('[SillyTavernPlus Gallery] Storage operation failed', error);
+        return response.status(400).json({ error: error.message });
+      }
+    });
+  }
+  for (const action of ['folder-status', 'create-folder']) {
+    router.post(`/storage/${action}`, (request, response) => {
+      if (!request.user?.directories?.userImages) return response.sendStatus(401);
+      try {
+        const root = request.user.directories.userImages;
+        const result = action === 'create-folder'
+          ? createGalleryFolder(root, request.body?.folder)
+          : getGalleryFolderStatus(root, request.body?.folder);
+        return response.json(result);
+      } catch (error) {
+        console.error('[SillyTavernPlus Gallery] Gallery folder operation failed', error);
         return response.status(400).json({ error: error.message });
       }
     });

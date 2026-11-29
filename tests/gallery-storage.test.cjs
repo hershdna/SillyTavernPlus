@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { getStorage, setStorage, restoreStorage } = require('../server-plugin/gallery/storage.js');
+const { getStorage, setStorage, restoreStorage, getGalleryFolderStatus, createGalleryFolder } = require('../server-plugin/gallery/storage.js');
 
 function fixture(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stplus-storage-test-'));
@@ -82,4 +82,17 @@ test('failed metadata save rolls back the directory change', t => {
   finally { fs.writeFileSync = original; }
   assert.equal(getStorage(root).external, false);
   assert.equal(fs.lstatSync(root).isSymbolicLink(), false);
+});
+
+test('redirected character folders are checked before explicit creation', t => {
+  const { root, target } = fixture(t);
+  setStorage(root, target);
+  assert.deepEqual(getGalleryFolderStatus(root, 'New Character'), {
+    external: true, folder: 'New Character', exists: false,
+  });
+  assert.deepEqual(createGalleryFolder(root, 'New Character'), {
+    external: true, folder: 'New Character', exists: true,
+  });
+  assert.equal(fs.statSync(path.join(target, 'New Character')).isDirectory(), true);
+  assert.throws(() => createGalleryFolder(root, '../escape'), /Invalid gallery folder/);
 });

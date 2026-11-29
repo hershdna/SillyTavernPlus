@@ -1,6 +1,6 @@
 {
   "name": "sillytavernplus-gallery-server",
-  "version": "1.6.1",
+  "version": "1.6.3",
   "private": true,
   "main": "index.js",
   "type": "commonjs"
