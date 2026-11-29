@@ -50,6 +50,12 @@ function getMessageId(messageElement) {
     return Number.isInteger(value) && value >= 0 ? value : null;
 }
 
+function getActiveSwipeIndex(message) {
+    const swipeCount = Array.isArray(message?.swipes) ? message.swipes.length : 0;
+    const swipeId = Number.parseInt(message?.swipe_id, 10);
+    return Number.isInteger(swipeId) && swipeId >= 0 && swipeId < swipeCount ? swipeId : 0;
+}
+
 function getEditableTextNodes(root) {
     const nodes = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -299,6 +305,21 @@ function applyVisibleTextEdit(edit, currentRenderedText) {
                 : segment.sourceStart + Math.min(hunk.renderedEnd, segment.renderedEnd) - segment.renderedStart,
         }));
     const insertedText = getInsertedSourceText(edit, hunk.insertedText);
+
+    // A contenteditable surface permits several independent edits before the
+    // user presses Confirm. Our source mapper intentionally preserves the
+    // original markup instead of serializing the DOM, so it has no safe way
+    // to distinguish two separated edits from one replacement that crosses
+    // an HTML/Markdown boundary. Refuse that ambiguous operation rather than
+    // flattening the untouched source markup between the two edits.
+    if (ranges.length > 1) {
+        const sourceStart = Math.min(...ranges.map((range) => range.start));
+        const sourceEnd = Math.max(...ranges.map((range) => range.end));
+        const replacedSource = edit.originalSource.slice(sourceStart, sourceEnd);
+        if (looksLikeSourceMarkup(replacedSource) && insertedText.length > 0) {
+            throw new Error('This edit spans formatted source sections. Confirm each section separately to preserve its markup.');
+        }
+    }
 
     if (!ranges.length) {
         const sourceBoundary = getSourceBoundary(edit.sourceMap, hunk.renderedStart);
@@ -708,6 +729,26 @@ function cancelEdit() {
     removeEditUi(edit, true);
 }
 
+function discardInvalidatedEdit() {
+    if (!activeEdit) return;
+    const edit = activeEdit;
+    activeEdit = null;
+    // A native swipe/delete/reorder may already have replaced this message's
+    // DOM. Never restore the old HTML in that case: doing so can paint stale
+    // content over the message the user just navigated to.
+    removeEditUi(edit, false);
+}
+
+function isEditTargetCurrent(edit) {
+    const message = getChat()[edit?.messageId];
+    if (!message || message !== edit.message) return false;
+    if (getActiveSwipeIndex(message) !== edit.swipeId) return false;
+    const currentSource = edit.sourceKey === 'display_text'
+        ? String(message.extra?.display_text ?? '')
+        : String(message.mes ?? '');
+    return currentSource === edit.originalSource;
+}
+
 function getCaretRangeAtPoint(editor, clientX, clientY) {
     const range = document.caretRangeFromPoint?.(clientX, clientY);
     if (range && editor.contains(range.startContainer)) return range;
@@ -992,20 +1033,21 @@ function installNativeEditActionObserver() {
 
 function syncMessageSwipe(message, text = message?.mes) {
     if (!Array.isArray(message?.swipes) || message.swipes.length === 0) return;
-    const swipeId = Number.parseInt(message.swipe_id, 10);
-    const index = Number.isInteger(swipeId) && swipeId >= 0 && swipeId < message.swipes.length ? swipeId : 0;
+    const index = getActiveSwipeIndex(message);
     if (typeof text === 'string') message.swipes[index] = text;
 
     // SillyTavern stores display overrides (translations and other rendered
     // text) in the active swipe's swipe_info metadata. Updating only
     // message.extra.display_text keeps the current DOM correct, but the old
     // override is restored when the chat is reopened or the swipe is loaded.
-    const swipeInfo = Array.isArray(message.swipe_info) ? message.swipe_info[index] : null;
-    if (swipeInfo && typeof swipeInfo === 'object') {
-        swipeInfo.extra = typeof structuredClone === 'function'
-            ? structuredClone(message.extra ?? {})
-            : JSON.parse(JSON.stringify(message.extra ?? {}));
+    if (!Array.isArray(message.swipe_info)) message.swipe_info = [];
+    while (message.swipe_info.length <= index) message.swipe_info.push({});
+    if (!message.swipe_info[index] || typeof message.swipe_info[index] !== 'object') {
+        message.swipe_info[index] = {};
     }
+    message.swipe_info[index].extra = typeof structuredClone === 'function'
+        ? structuredClone(message.extra ?? {})
+        : JSON.parse(JSON.stringify(message.extra ?? {}));
 }
 
 async function emitMessageEvent(name, messageId) {
@@ -1020,9 +1062,11 @@ async function emitMessageEvent(name, messageId) {
 
 async function saveChat() {
     try {
-        if (typeof context?.saveChatConditional === 'function') await context.saveChatConditional();
+        if (typeof context?.saveChat === 'function') await context.saveChat();
+        else if (typeof context?.saveChatConditional === 'function') await context.saveChatConditional();
         else if (typeof context?.saveMetadata === 'function') await context.saveMetadata();
-        else context?.saveChatDebounced?.();
+        else if (typeof context?.saveChatDebounced === 'function') context.saveChatDebounced();
+        else throw new Error('SillyTavern did not provide a chat save function.');
 
         // The native editor may still have a save in flight when this edit is
         // confirmed. The immediate conditional save normally waits for it,
@@ -1030,8 +1074,11 @@ async function saveChat() {
         // that wait. Queue one final debounced save so the serialized chat
         // reflects the post-event state as well.
         context?.saveMetadataDebounced?.();
+        return true;
     } catch (error) {
         console.warn('[SillyTavernPlus] Could not save visible message edit.', error);
+        window.toastr?.error?.('The edit was not saved. Check the server connection and try again.');
+        return false;
     }
 }
 
@@ -1066,12 +1113,12 @@ function rerenderEditedMessage(edit, message) {
 async function confirmEdit() {
     const edit = activeEdit;
     if (!edit) return;
-    activeEdit = null;
-    const message = getChat()[edit.messageId];
-    if (!message) {
-        removeEditUi(edit, true);
+    if (!isEditTargetCurrent(edit)) {
+        discardInvalidatedEdit();
+        window.toastr?.warning?.('The message changed while it was being edited. The unsaved edit was discarded.');
         return;
     }
+    const message = edit.message;
 
     // Keep SillyTavern's original source intact and apply only the visible
     // text delta. Saving messageText.innerHTML would flatten Markdown,
@@ -1085,7 +1132,7 @@ async function confirmEdit() {
         text = removeEmptyHtmlBlocks(text);
     } catch (error) {
         console.warn('[SillyTavernPlus] Could not preserve message formatting while saving.', error);
-        removeEditUi(edit, true);
+        window.toastr?.warning?.(error.message || 'Could not preserve this formatted edit.');
         return;
     }
 
@@ -1101,11 +1148,12 @@ async function confirmEdit() {
     if (context?.chatMetadata && typeof context.chatMetadata === 'object') {
         context.chatMetadata.tainted = true;
     }
+    if (!await saveChat()) return;
+    activeEdit = null;
     removeEditUi(edit, false);
     rerenderEditedMessage(edit, message);
     await emitMessageEvent('MESSAGE_EDITED', edit.messageId);
     await emitMessageEvent('MESSAGE_UPDATED', edit.messageId);
-    await saveChat();
 }
 
 function beginEdit(messageElement, messageText, event) {
@@ -1120,6 +1168,8 @@ function beginEdit(messageElement, messageText, event) {
 
     const edit = {
         messageId,
+        message,
+        swipeId: getActiveSwipeIndex(message),
         messageElement,
         messageText,
         originalHTML: messageText.innerHTML,
@@ -1216,6 +1266,13 @@ function bindLifecycleEvents() {
         ['CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_CREATED', 'CHAT_DELETED'].forEach((name) => {
             const eventName = eventTypes[name];
             if (eventName) eventSource.on(eventName, cancelEdit);
+        });
+        // Native changes can replace a message in place or shift the chat
+        // indices. An active formatted editor must never apply its old source
+        // map to the new message at the same mesid.
+        ['MESSAGE_SWIPED', 'MESSAGE_DELETED', 'MESSAGE_UPDATED', 'MESSAGE_EDITED'].forEach((name) => {
+            const eventName = eventTypes[name];
+            if (eventName) eventSource.on(eventName, discardInvalidatedEdit);
         });
     }
     listenersBound = true;

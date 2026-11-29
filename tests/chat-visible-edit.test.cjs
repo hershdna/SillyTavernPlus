@@ -8,7 +8,7 @@ function loadApi() {
     const sandbox = vm.createContext({ console, structuredClone, window: {}, document: {} });
     const source = fs.readFileSync(path.join(__dirname, '../modules/chat-visible-edit.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { syncMessageSwipe, applyVisibleTextEdit, applyFormattingMarkup, getAddedFormattingRanges, getSourceBoundary, normalizeMappingText, removeEmptyHtmlBlocks };', sandbox);
+    vm.runInContext(source + '\nthis.api = { syncMessageSwipe, applyVisibleTextEdit, applyFormattingMarkup, getAddedFormattingRanges, getSourceBoundary, normalizeMappingText, removeEmptyHtmlBlocks, isEditTargetCurrent, setContext: value => { context = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -27,6 +27,35 @@ test('formatted edits persist display metadata on the active swipe', () => {
     assert.equal(message.swipes[0], 'source text');
     assert.deepEqual(message.swipe_info[0].extra, message.extra);
     assert.notEqual(message.swipe_info[0].extra, message.extra);
+});
+
+test('legacy swipes receive metadata when a display edit is saved', () => {
+    const api = loadApi();
+    const message = {
+        mes: 'source text',
+        extra: { display_text: 'edited visible text' },
+        swipes: ['source text'],
+        swipe_id: 0,
+    };
+
+    api.syncMessageSwipe(message);
+
+    assert.deepEqual(JSON.parse(JSON.stringify(message.swipe_info)), [{ extra: { display_text: 'edited visible text' } }]);
+});
+
+test('formatted edits reject a changed message at the same chat index', () => {
+    const api = loadApi();
+    const original = { mes: 'Original', swipe_id: 0, swipes: ['Original'] };
+    const replacement = { mes: 'Replacement', swipe_id: 0, swipes: ['Replacement'] };
+    api.setContext({ chat: [replacement] });
+
+    assert.equal(api.isEditTargetCurrent({
+        messageId: 0,
+        message: original,
+        swipeId: 0,
+        sourceKey: 'mes',
+        originalSource: 'Original',
+    }), false);
 });
 
 test('new formatted marks are written as source markup without flattening other text', () => {
@@ -72,6 +101,26 @@ test('pasted HTML can replace an empty markup-only message', () => {
     const pasted = '<div style="color:red">Formatted</div>';
 
     assert.equal(api.applyVisibleTextEdit(edit, pasted), pasted);
+});
+
+test('formatted edits refuse ambiguous replacements spanning separate markup sections', () => {
+    const api = loadApi();
+    const edit = {
+        originalSource: '<p>One</p><p>Two</p>',
+        sourceMap: {
+            renderedText: 'OneTwo',
+            complete: true,
+            segments: [
+                { renderedStart: 0, renderedEnd: 3, sourceStart: 3, sourceEnd: 6, sourceOffsets: [3, 4, 5, 6] },
+                { renderedStart: 3, renderedEnd: 6, sourceStart: 13, sourceEnd: 16, sourceOffsets: [13, 14, 15, 16] },
+            ],
+        },
+    };
+
+    assert.throws(
+        () => api.applyVisibleTextEdit(edit, 'ONETWO'),
+        /spans formatted source sections/,
+    );
 });
 
 test('HTML entities stay aligned with their visible text during mapping', () => {
