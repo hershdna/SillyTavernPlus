@@ -61,6 +61,7 @@ let nativeSwipeReconcileTimer = null;
 let scrollRestoreSequence = 0;
 let nativeAutoScrollLock = null;
 let nativeSwipeScrollLockHeld = false;
+let graphHydration = null;
 const objectIdentityTokens = new WeakMap();
 let nextObjectIdentityToken = 1;
 
@@ -247,12 +248,22 @@ function beginNativeAutoScrollLock() {
     }
     const owner = getNativeAutoScrollOwner();
     if (owner) {
-        nativeAutoScrollLock = {
+        const control = getNativeAutoScrollControl();
+        const lock = nativeAutoScrollLock = {
             owner,
             previous: owner[NATIVE_AUTO_SCROLL_SETTING],
             depth: 1,
-            control: null,
+            control,
+            userChanged: false,
+            suppressControlChange: false,
+            onControlChange: null,
         };
+        if (control) {
+            lock.onControlChange = () => {
+                if (!lock.suppressControlChange) lock.userChanged = true;
+            };
+            control.addEventListener('change', lock.onControlChange);
+        }
         // This is intentionally an in-memory change. Do not save it: the
         // user's normal SillyTavern preference must be restored afterward.
         owner[NATIVE_AUTO_SCROLL_SETTING] = false;
@@ -263,13 +274,24 @@ function beginNativeAutoScrollLock() {
     // click it so the private core setting changes too, then click it back.
     const control = getNativeAutoScrollControl();
     if (!control) return false;
-    nativeAutoScrollLock = {
+    const lock = nativeAutoScrollLock = {
         owner: null,
         previous: control.checked,
         depth: 1,
         control,
+        userChanged: false,
+        suppressControlChange: false,
+        onControlChange: null,
     };
-    if (control.checked) control.click();
+    lock.onControlChange = () => {
+        if (!lock.suppressControlChange) lock.userChanged = true;
+    };
+    control.addEventListener('change', lock.onControlChange);
+    if (control.checked) {
+        lock.suppressControlChange = true;
+        control.click();
+        lock.suppressControlChange = false;
+    }
     return true;
 }
 
@@ -277,12 +299,13 @@ function endNativeAutoScrollLock() {
     if (!nativeAutoScrollLock) return;
     nativeAutoScrollLock.depth -= 1;
     if (nativeAutoScrollLock.depth > 0) return;
-    const { owner, previous, control } = nativeAutoScrollLock;
+    const { owner, previous, control, userChanged, onControlChange } = nativeAutoScrollLock;
+    if (control && onControlChange) control.removeEventListener('change', onControlChange);
     // If the user changed the setting while the lock was active, respect that
     // explicit change instead of overwriting it with the old value.
-    if (owner && owner[NATIVE_AUTO_SCROLL_SETTING] === false) {
+    if (!userChanged && owner) {
         owner[NATIVE_AUTO_SCROLL_SETTING] = previous;
-    } else if (control && control.checked !== previous) {
+    } else if (!userChanged && control && control.checked !== previous) {
         // The checkbox event updates SillyTavern's private setting in older
         // builds. Only restore when it still differs from the saved value;
         // otherwise a user change made during the operation is preserved.
@@ -309,9 +332,9 @@ function startChatDomWatcher() {
     if (chatDomWatcher || typeof MutationObserver !== 'function') return;
     const schedule = () => {
         window.clearTimeout(chatDomSyncTimer);
-        chatDomSyncTimer = window.setTimeout(reconcile, 180);
+        chatDomSyncTimer = window.setTimeout(() => { void reconcile(); }, 180);
     };
-    const reconcile = () => {
+    const reconcile = async () => {
         if (!settings?.branchingChatsEnabled) return;
         // The lifecycle flag is only advisory. CHAT_LOADED can be missed by
         // an extension, and waiting on it permanently strands the new chat
@@ -344,14 +367,18 @@ function startChatDomWatcher() {
             window.clearTimeout(syncTimer);
             window.clearTimeout(persistTimer);
             persistRevision += 1;
-            graph = null;
-            loadedChatKey = null;
+            const hydrationToken = getGraphHydrationToken(currentChatKey, currentChatIdentity);
+            if (graphHydration?.token !== hydrationToken) {
+                graph = null;
+                loadedChatKey = null;
+            }
             lastChatSignature = '';
             selectedNodeId = null;
             pendingSelectionNodeId = null;
             loadedChatEventKey = currentChatIdentity;
             loadedChatRawKey = currentChatKey;
             clearTreeViewport();
+            if (!await hydrateGraphForCurrentChat(currentChatKey, currentChatIdentity)) return;
         }
         installButton();
         // Chat switching and chat rendering both mutate #chat. Rebuild after
@@ -385,7 +412,7 @@ function startChatStateWatcher() {
     // Observe the live state itself. The full message signature is included
     // because a few ST paths can reuse the first message object while loading
     // another file; the old identity-only watcher missed that transition.
-    const check = () => {
+    const check = async () => {
         if (!settings?.branchingChatsEnabled) return;
         // Never consume the observed state while a response is streaming.
         // Otherwise the final state would look unchanged when generation
@@ -421,13 +448,17 @@ function startChatStateWatcher() {
                 || panel?.classList.contains('stplus-branching-window-open') === true;
             chatLoadPending = false;
             newChatPending = false;
-            graph = null;
-            loadedChatKey = null;
+            const hydrationToken = getGraphHydrationToken(currentChatKey, currentChatIdentity);
+            if (graphHydration?.token !== hydrationToken) {
+                graph = null;
+                loadedChatKey = null;
+            }
             lastChatSignature = '';
             selectedNodeId = null;
             pendingSelectionNodeId = null;
             loadedChatEventKey = currentChatIdentity;
             loadedChatRawKey = currentChatKey;
+            if (!await hydrateGraphForCurrentChat(currentChatKey, currentChatIdentity)) return;
             syncGraph(true);
             if (keepWindowOpen) {
                 panel?.classList.add('stplus-branching-window-open');
@@ -441,7 +472,7 @@ function startChatStateWatcher() {
         // same identity. Force a viewport rebuild for that settled state.
         syncGraph(true);
     };
-    chatStateWatcher = window.setInterval(check, CHAT_STATE_POLL_INTERVAL);
+    chatStateWatcher = window.setInterval(() => { void check(); }, CHAT_STATE_POLL_INTERVAL);
 }
 
 function getLiveContext() {
@@ -940,6 +971,29 @@ async function loadGraphSidecar(targetGraph) {
     return targetGraph;
 }
 
+function getGraphHydrationToken(chatKey, chatIdentity) {
+    return `${String(chatKey ?? '')}\u0000${String(chatIdentity ?? '')}`;
+}
+
+async function hydrateGraphForCurrentChat(chatKey = getChatKey(), chatIdentity = getChatIdentity()) {
+    if (!chatKey || !chatIdentity) return false;
+    const token = getGraphHydrationToken(chatKey, chatIdentity);
+    if (graphHydration?.token === token) return graphHydration.promise;
+
+    const candidate = readStoredGraph(chatKey);
+    graph = candidate;
+    const promise = (async () => {
+        await loadGraphSidecar(candidate);
+        if (graph !== candidate || getChatKey() !== chatKey || getChatIdentity() !== chatIdentity) return false;
+        loadedChatKey = chatIdentity;
+        return true;
+    })().finally(() => {
+        if (graphHydration?.token === token) graphHydration = null;
+    });
+    graphHydration = { token, promise };
+    return promise;
+}
+
 async function saveCurrentChat(liveContext = getLiveContext()) {
     const enqueue = (operation) => {
         const previous = globalThis.stplusChatSaveQueue instanceof Promise
@@ -1304,11 +1358,11 @@ function ensureNode(parentId, message, sourceIndex, swipeIndex, content, variant
     const normalizedParentId = parentId ?? null;
     if (persistedNode
         && persistedNode.sourceIndex === sourceIndex
-        && persistedNode.swipeIndex === swipeIndex) {
-        // SillyTavern removes one array element for a normal message delete.
-        // Messages after the deleted element retain their node IDs, but move
-        // to the deleted node's parent. Treat the embedded ID as authoritative
-        // and reparent that surviving node instead of creating a duplicate.
+        && persistedNode.role === getNodeRole(message)) {
+        // Native deletion compacts swipes, so a surviving swipe can move to a
+        // lower index while retaining its embedded node ID. The embedded ID is
+        // authoritative; preserve it and update its structural slot instead
+        // of creating a duplicate node for the shifted swipe.
         persistedNode.parentId = normalizedParentId;
         updateNodeFromMessage(persistedNode, message, sourceIndex, swipeIndex, content, variantCount);
         return persistedNode;
@@ -1417,6 +1471,7 @@ function syncGraph(force = false) {
     }
     const chatKey = getChatKey();
     const chatIdentity = getChatIdentity();
+    if (graphHydration?.token === getGraphHydrationToken(chatKey, chatIdentity)) return;
     if (!chatKey) {
         window.clearTimeout(syncTimer);
         window.clearTimeout(persistTimer);

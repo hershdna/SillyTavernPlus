@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -95,6 +95,34 @@ test('deleting one native swipe removes only that swipe subtree', () => {
 
     assert.deepEqual(Object.keys(graph.nodes), ['s0']);
     assert.deepEqual(graph.activePath, []);
+});
+
+test('a swipe shifted left after middle deletion retains its node ID', () => {
+    const api = loadApi();
+    const graph = {
+        nodes: {
+            first: node('first', 'parent', 2, 'First', 'assistant', 0),
+            deleted: node('deleted', 'parent', 2, 'Deleted', 'assistant', 1),
+            shifted: node('shifted', 'parent', 2, 'Third', 'assistant', 2),
+        },
+        activePath: ['shifted'],
+    };
+    api.setGraph(graph);
+    const message = {
+        mes: 'Third',
+        name: 'Bot',
+        swipes: ['First', 'Third'],
+        swipe_info: [
+            { extra: { stplusBranchingNodeId: 'first' } },
+            { extra: { stplusBranchingNodeId: 'shifted' } },
+        ],
+    };
+
+    const result = api.ensureNode('parent', message, 2, 1, 'Third', 2);
+    assert.equal(result.id, 'shifted');
+    assert.equal(graph.nodes.shifted.swipeIndex, 1);
+    assert.equal(Object.keys(graph.nodes).length, 3);
+    assert.equal(message.swipe_info[1].extra.stplusBranchingNodeId, 'shifted');
 });
 
 test('previous-message swipe navigation follows depth sibling rules', () => {
