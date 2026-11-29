@@ -152,13 +152,13 @@ async function collectSubdirectories(directory, folders, seen, limit = 2000) {
 }
 
 async function listGallerySourceFolders(imagesRoot, folder, sources = []) {
-  // Validate the gallery folder without inspecting it. Native gallery folders
-  // are not external links: when storage is redirected, inspecting this root
-  // would leak the redirect target into the external-links list and replace
-  // its automatic entries.
-  if (!resolveGalleryDirectory(imagesRoot, folder)) return null;
+  const activeDirectory = resolveGalleryDirectory(imagesRoot, folder);
+  if (!activeDirectory) return null;
   const folders = [];
   const seen = new Set();
+  // The selected gallery folder is always a source. Its immediate children
+  // are selectable linked folders whether it is local or storage-redirected.
+  await collectSubdirectories(activeDirectory, folders, seen);
   for (const source of Array.isArray(sources) ? sources.slice(0, 100) : []) {
     const resolved = normalizeSourceAddress(source);
     if (!resolved) continue;

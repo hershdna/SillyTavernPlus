@@ -68,7 +68,7 @@ test('external media URLs point to the integrated server component', async () =>
     }
 });
 
-test('automatic external folder links exclude the native gallery root', async () => {
+test('automatic folder links include active gallery and redirected external source children', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stplus-gallery-test-'));
     const external = fs.mkdtempSync(path.join(os.tmpdir(), 'stplus-gallery-external-'));
     const linkedTarget = fs.mkdtempSync(path.join(os.tmpdir(), 'stplus-gallery-linked-'));
@@ -82,10 +82,10 @@ test('automatic external folder links exclude the native gallery root', async ()
         fs.symlinkSync(external, redirectedSource, process.platform === 'win32' ? 'junction' : 'dir');
         const folders = await galleryServer.listGallerySourceFolders(root, 'Character', [redirectedSource]);
         assert.deepEqual(folders, [
+            path.join(root, 'Character', 'native-child'),
             path.join(redirectedSource, 'linked-child'),
             path.join(redirectedSource, 'linked-junction'),
         ]);
-        assert.doesNotMatch(folders.join('\n'), /native-child/);
     } finally {
         if (fs.lstatSync(redirectedSource, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(redirectedSource);
         if (fs.lstatSync(linkedChild, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(linkedChild);
