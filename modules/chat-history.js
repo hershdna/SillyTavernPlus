@@ -811,11 +811,13 @@ function installButton() {
         button = document.createElement('button');
         button.type = 'button';
         button.id = MODULE_BUTTON_ID;
-        button.className = 'stplus-chat-history-toolbar-button';
+        // Match the native top-bar drawer structure so theme opacity and
+        // active/hover colors are inherited exactly like neighboring icons.
+        button.className = 'drawer stplus-chat-history-toolbar-button';
         button.title = 'Open Chat History';
         button.setAttribute('aria-label', button.title);
         const icon = document.createElement('i');
-        icon.className = 'fa-solid fa-book-open drawer-icon';
+        icon.className = 'fa-solid fa-book-open drawer-icon fa-fw closedIcon';
         icon.setAttribute('aria-hidden', 'true');
         button.append(icon);
         button.addEventListener('click', () => {
