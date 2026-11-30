@@ -10,6 +10,7 @@ let recentTreeCounts = new Map();
 let recentRefreshTimer = null;
 let recentRefreshInFlight = null;
 let recentRefreshQueued = false;
+let initialized = false;
 
 export function nonGreetingCount(messageCount) {
     const count = Number(messageCount);
@@ -184,6 +185,12 @@ function handleTreeUpdate(event) {
 }
 
 export function initialize() {
+    if (initialized) {
+        refresh();
+        scheduleRecentTreeRefresh();
+        return;
+    }
+    initialized = true;
     refresh();
     scheduleRecentTreeRefresh();
     window.addEventListener('stplus:chat-tree-updated', handleTreeUpdate);

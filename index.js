@@ -1,6 +1,8 @@
 (() => {
     'use strict';
 
+    const RUNTIME_KEY = '__stplusRuntime';
+
     // The manifest entrypoint is loaded as a classic script. Capture its
     // source URL while document.currentScript is still available, then use
     // that URL to resolve sibling modules. import.meta is invalid syntax in
@@ -12,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-    const MODULE_CACHE_VERSION = '0.5.217';
+    const MODULE_CACHE_VERSION = '0.5.218';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -24,6 +26,18 @@
             window.setTimeout(initialize, 250);
             return;
         }
+
+        // The Extensions panel can execute an entry script again in the same
+        // document. Modules own global listeners and observers, so a second
+        // bootstrap would otherwise stack those handlers. Keep the existing
+        // runtime alive and simply refresh its current UI.
+        const existingRuntime = window[RUNTIME_KEY];
+        if (existingRuntime?.initializing || existingRuntime?.initialized) {
+            existingRuntime.refresh?.();
+            return;
+        }
+        const runtime = { initializing: true, initialized: false, refresh: null };
+        window[RUNTIME_KEY] = runtime;
 
         try {
             const [settingsStore, greetingMods, greetingTags, lorebookMods, branchingChats, chatVisibleEdit, chatHistory, personaCombination, characterDescriptionTags, chatCounts, settingsPanel, movingUiResize, movingUiDrag, movingUiFront, movingUiWindowManager, gallery] = await Promise.all([
@@ -146,7 +160,12 @@
                 childList: true,
                 subtree: true,
             });
+            runtime.refresh = scheduleScan;
+            runtime.initialized = true;
+            runtime.initializing = false;
         } catch (error) {
+            runtime.initializing = false;
+            runtime.initialized = false;
             console.error('[SillyTavernPlus] Failed to initialize:', error);
         }
     }

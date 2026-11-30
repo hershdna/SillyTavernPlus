@@ -19,6 +19,7 @@ let settings = null;
 let personaObserver = null;
 let refreshScheduled = false;
 let applying = false;
+let lifecycleEventsBound = false;
 
 /**
  * Combine persona descriptions without changing their internal formatting.
@@ -287,6 +288,7 @@ function scheduleRefresh() {
 }
 
 function registerLifecycleEvents() {
+    if (lifecycleEventsBound) return;
     const events = ['CHAT_CHANGED', 'PERSONA_CHANGED', 'PERSONA_UPDATED', 'PERSONA_CREATED', 'PERSONA_RENAMED', 'PERSONA_DELETED'];
     for (const name of events) {
         const event = context?.eventTypes?.[name];
@@ -304,6 +306,7 @@ function registerLifecycleEvents() {
             });
         }
     }
+    lifecycleEventsBound = true;
 }
 
 export function initialize(stContext, stSettings) {

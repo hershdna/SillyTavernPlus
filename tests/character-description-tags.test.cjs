@@ -67,7 +67,7 @@ test('adjacent-tag options include only direct neighbors in the card tag order',
 
 test('Chat Completion hook uses the serialized preceding assistant message for active tags', () => {
     const api = loadApi();
-    let listener;
+    const listeners = {};
     api.initialize({
         chat: [
             // Deliberately stale context: the prompt payload must win.
@@ -76,8 +76,11 @@ test('Chat Completion hook uses the serialized preceding assistant message for a
         ],
         characterId: 0,
         characters: [{ data: { extensions: { stplus_character_description_tags: { tags: ['Stage 0', 'Stage 1'] } } } }],
-        eventTypes: { CHAT_COMPLETION_PROMPT_READY: 'chat-prompt-ready' },
-        eventSource: { on: (_event, callback) => { listener = callback; } },
+        eventTypes: {
+            CHAT_COMPLETION_PROMPT_READY: 'chat-prompt-ready',
+            GENERATE_BEFORE_COMBINE_PROMPTS: 'text-prompt-ready',
+        },
+        eventSource: { on: (event, callback) => { listeners[event] = callback; } },
     }, {
         characterDescriptionTagFilterEnabled: true,
     });
@@ -89,8 +92,31 @@ test('Chat Completion hook uses the serialized preceding assistant message for a
             { role: 'user', content: 'Continue without changing the stage.' },
         ],
     };
-    listener(data);
+    listeners['chat-prompt-ready'](data);
     assert.equal(data.chat[0].content, 'Other system prompt.');
     assert.match(data.chat[1].content, /Stage 1/);
     assert.doesNotMatch(data.chat[1].content, /Stage 0/);
+});
+
+test('Text Completion hook filters the outgoing description without changing the card', () => {
+    const api = loadApi();
+    const listeners = {};
+    api.initialize({
+        chat: [
+            { is_user: false, mes: '<!-- Stage 1 -->' },
+            { is_user: true, mes: 'Continue.' },
+        ],
+        characterId: 0,
+        characters: [{ data: { extensions: { stplus_character_description_tags: { tags: ['Stage 0', 'Stage 1'] } } } }],
+        eventTypes: { GENERATE_BEFORE_COMBINE_PROMPTS: 'text-prompt-ready' },
+        eventSource: { on: (event, callback) => { listeners[event] = callback; } },
+    }, {
+        characterDescriptionTagFilterEnabled: true,
+    });
+
+    const data = { description };
+    listeners['text-prompt-ready'](data);
+    assert.match(data.description, /Stage 1/);
+    assert.doesNotMatch(data.description, /Stage 0/);
+    assert.equal(description.includes('Stage 0'), true);
 });

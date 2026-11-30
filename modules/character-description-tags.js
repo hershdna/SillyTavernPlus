@@ -195,6 +195,17 @@ function handleChatCompletionPrompt(data) {
     descriptionPrompt.content = getFilteredDescription(descriptionPrompt.content, getLatestBotMessageText(data.chat), cardSettings.tags, cardSettings);
 }
 
+function handleTextCompletionPrompt(data) {
+    // Text Completion builds a single story string rather than the structured
+    // chat payload used by Chat Completion. SillyTavern exposes the character
+    // description immediately before that string is combined, which lets us
+    // filter the outgoing prompt without mutating the saved character card.
+    if (!isEnabled() || typeof data?.description !== 'string') return;
+    const cardSettings = getCardSettings();
+    if (!cardSettings.tags.length) return;
+    data.description = getFilteredDescription(data.description, getLatestBotMessageText(), cardSettings.tags, cardSettings);
+}
+
 function findDescriptionPrompt(chat, tags) {
     // Prompt identifiers exist before ChatCompletion#getChat(), but SillyTavern
     // intentionally removes them from the public prompt-ready payload.
@@ -285,9 +296,11 @@ export function initialize(stContext, stSettings) {
     context = stContext;
     settings = stSettings;
     if (listenerBound) return;
-    const event = context?.eventTypes?.CHAT_COMPLETION_PROMPT_READY;
-    if (!event || !context?.eventSource?.on) return;
-    context.eventSource.on(event, handleChatCompletionPrompt);
+    if (!context?.eventSource?.on) return;
+    const chatEvent = context?.eventTypes?.CHAT_COMPLETION_PROMPT_READY;
+    const textEvent = context?.eventTypes?.GENERATE_BEFORE_COMBINE_PROMPTS;
+    if (chatEvent) context.eventSource.on(chatEvent, handleChatCompletionPrompt);
+    if (textEvent) context.eventSource.on(textEvent, handleTextCompletionPrompt);
     listenerBound = true;
     if (typeof document !== 'undefined') refreshControl();
 }
