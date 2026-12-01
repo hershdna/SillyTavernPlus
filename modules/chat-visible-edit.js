@@ -25,20 +25,35 @@ function isEnabled() {
 
 function loadEditMode() {
     try {
-        editMode = window.localStorage.getItem(EDIT_MODE_STORAGE_KEY) === 'formatted' ? 'formatted' : 'vanilla';
+        const savedMode = window.localStorage.getItem(EDIT_MODE_STORAGE_KEY);
+        editMode = ['vanilla', 'formatted', 'formatted-destructive'].includes(savedMode)
+            ? savedMode
+            : 'vanilla';
     } catch {
         editMode = 'vanilla';
     }
 }
 
 function setEditMode(mode) {
-    editMode = mode === 'formatted' ? 'formatted' : 'vanilla';
+    editMode = ['vanilla', 'formatted', 'formatted-destructive'].includes(mode)
+        ? mode
+        : 'vanilla';
     try {
         window.localStorage.setItem(EDIT_MODE_STORAGE_KEY, editMode);
     } catch {
         // A restricted storage context should not disable editing.
     }
     updateEditModeToggles();
+}
+
+function isFormattedEditMode() {
+    return editMode === 'formatted' || editMode === 'formatted-destructive';
+}
+
+function nextEditMode() {
+    if (editMode === 'vanilla') return 'formatted';
+    if (editMode === 'formatted') return 'formatted-destructive';
+    return 'vanilla';
 }
 
 function getChat() {
@@ -443,6 +458,30 @@ function removeEmptyHtmlBlocks(source) {
     return result;
 }
 
+/**
+ * In FMT+ mode, remove a fully empty GFX block as a whole. Normal FMT keeps
+ * its source comments and non-visible support markup intact; this opt-in mode
+ * is deliberately more destructive once every visually rendered item is gone.
+ */
+function removeEmptyGfxBlocks(source) {
+    if (typeof source !== 'string' || !/<!--\s*GFX_START\s*-->/i.test(source)) return source;
+
+    return source.replace(/<!--\s*GFX_START\s*-->([\s\S]*?)<!--\s*GFX_END\s*-->/gi, (block, inner) => {
+        // Images and other embedded media are visible even without text.
+        if (/<(?:canvas|embed|iframe|img|object|video|audio|svg)\b/i.test(inner)) return block;
+
+        // Styles, scripts, comments, markup, and non-breaking spacing do not
+        // produce visible message content by themselves.
+        const visibleText = inner
+            .replace(/<!--[\s\S]*?-->/g, '')
+            .replace(/<(?:style|script)\b[^>]*>[\s\S]*?<\/(?:style|script)\s*>/gi, '')
+            .replace(/<[^>]*>/g, '')
+            .replace(/&nbsp;|&#160;|&#x0*a0;/gi, ' ')
+            .trim();
+        return visibleText ? block : '';
+    });
+}
+
 function getFormattingMarks(element) {
     const marks = new Set();
     for (let current = element.parentElement; current; current = current.parentElement) {
@@ -793,11 +832,16 @@ function createAction(iconClass, title, onClick) {
 
 function updateEditModeToggle(toggle) {
     if (!(toggle instanceof HTMLElement)) return;
-    const formatted = editMode === 'formatted';
+    const formatted = isFormattedEditMode();
+    const destructive = editMode === 'formatted-destructive';
     toggle.classList.remove('fa-toggle-on', 'fa-toggle-off');
-    toggle.textContent = formatted ? 'FMT' : 'VAN';
-    toggle.dataset.mode = formatted ? 'formatted' : 'vanilla';
-    toggle.title = formatted ? 'Edit mode: Formatted (click for vanilla)' : 'Edit mode: Vanilla (click for formatted)';
+    toggle.textContent = destructive ? 'FMT+' : formatted ? 'FMT' : 'VAN';
+    toggle.dataset.mode = editMode;
+    toggle.title = destructive
+        ? 'Edit mode: Formatted cleanup (click for vanilla)'
+        : formatted
+            ? 'Edit mode: Formatted (click for formatted cleanup)'
+            : 'Edit mode: Vanilla (click for formatted)';
     toggle.setAttribute('aria-label', toggle.title);
     toggle.setAttribute('aria-pressed', String(formatted));
 }
@@ -818,7 +862,7 @@ function handleEditModeToggleClick(event) {
     // so a reused control never loses its mode-switch behavior.
     event.preventDefault();
     event.stopImmediatePropagation();
-    setEditMode(editMode === 'formatted' ? 'vanilla' : 'formatted');
+    setEditMode(nextEditMode());
 }
 
 function handleEditModeToggleKeydown(event) {
@@ -845,7 +889,7 @@ function installEditModeToggles() {
         const toggleMode = (event) => {
             event.preventDefault();
             event.stopPropagation();
-            setEditMode(editMode === 'formatted' ? 'vanilla' : 'formatted');
+            setEditMode(nextEditMode());
         };
         toggle.addEventListener('click', toggleMode);
         toggle.addEventListener('keydown', (event) => {
@@ -1130,6 +1174,7 @@ async function confirmEdit() {
         edit.currentFormattedView = collectFormattedText(edit.messageText);
         text = applyAddedFormatting(edit, edit.currentFormattedView.text, text);
         text = removeEmptyHtmlBlocks(text);
+        if (edit.destructiveFormatting) text = removeEmptyGfxBlocks(text);
     } catch (error) {
         console.warn('[SillyTavernPlus] Could not preserve message formatting while saving.', error);
         window.toastr?.warning?.(error.message || 'Could not preserve this formatted edit.');
@@ -1177,6 +1222,7 @@ function beginEdit(messageElement, messageText, event) {
             ? String(message.extra.display_text ?? '')
             : String(message.mes ?? ''),
         sourceKey: Object.prototype.hasOwnProperty.call(message.extra ?? {}, 'display_text') ? 'display_text' : 'mes',
+        destructiveFormatting: editMode === 'formatted-destructive',
         allowMarkupPaste: false,
         originalContentEditable: messageText.getAttribute('contenteditable'),
         originalSpellcheck: messageText.getAttribute('spellcheck'),
@@ -1223,7 +1269,7 @@ function handleNativeEditClick(event) {
     const messageElement = nativeEdit.closest('.mes');
     const messageText = messageElement?.querySelector('.mes_text');
     if (!(messageElement instanceof HTMLElement) || !(messageText instanceof HTMLElement)) return;
-    if (editMode !== 'formatted') {
+    if (!isFormattedEditMode()) {
         // Native editing creates its textarea and action buttons during the
         // click handler. Relocate them on the next frame after creation.
         scheduleNativeEditActionRelocation();
@@ -1244,7 +1290,7 @@ function handleDoubleClick(event) {
     if (isVanillaEditOpen(messageElement, messageText)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (editMode === 'formatted') {
+    if (isFormattedEditMode()) {
         beginEdit(messageElement, messageText, event);
     } else {
         // Vanilla mode delegates to SillyTavern so its editor, formatting,

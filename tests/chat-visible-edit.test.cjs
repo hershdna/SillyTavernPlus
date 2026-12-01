@@ -8,7 +8,7 @@ function loadApi() {
     const sandbox = vm.createContext({ console, structuredClone, window: {}, document: {} });
     const source = fs.readFileSync(path.join(__dirname, '../modules/chat-visible-edit.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { syncMessageSwipe, applyVisibleTextEdit, applyFormattingMarkup, getAddedFormattingRanges, getSourceBoundary, normalizeMappingText, removeEmptyHtmlBlocks, isEditTargetCurrent, setContext: value => { context = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { syncMessageSwipe, applyVisibleTextEdit, applyFormattingMarkup, getAddedFormattingRanges, getSourceBoundary, normalizeMappingText, removeEmptyHtmlBlocks, removeEmptyGfxBlocks, isEditTargetCurrent, setContext: value => { context = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -198,5 +198,22 @@ test('empty-block cleanup preserves meaningful visible elements and text', () =>
     assert.equal(
         api.removeEmptyHtmlBlocks('<span style="color: red">Visible</span>'),
         '<span style="color: red">Visible</span>',
+    );
+});
+
+test('FMT+ cleanup removes empty GFX blocks but keeps visible text and media', () => {
+    const api = loadApi();
+
+    assert.equal(
+        api.removeEmptyGfxBlocks(api.removeEmptyHtmlBlocks('<!-- GFX_START --><style>.card { color: red; }</style><div><span></span></div><!-- GFX_END -->')),
+        '',
+    );
+    assert.equal(
+        api.removeEmptyGfxBlocks('<!-- GFX_START --><div>Still visible</div><!-- GFX_END -->'),
+        '<!-- GFX_START --><div>Still visible</div><!-- GFX_END -->',
+    );
+    assert.equal(
+        api.removeEmptyGfxBlocks('<!-- GFX_START --><div><img src="kept.png"></div><!-- GFX_END -->'),
+        '<!-- GFX_START --><div><img src="kept.png"></div><!-- GFX_END -->',
     );
 });

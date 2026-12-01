@@ -602,6 +602,12 @@ body:not(.movingUI) .stplus-movingui-resize-handle {
     background: color-mix(in srgb, var(--SmartThemeQuoteColor, #5fa9d8) 35%, #202020);
 }
 
+.stplus-edit-mode-toggle[data-mode="formatted-destructive"] {
+    border-color: #cd8335;
+    color: #fff;
+    background: color-mix(in srgb, #cd8335 42%, #202020);
+}
+
 .stplus-edit-mode-toggle:focus-visible {
     outline: 1px solid var(--SmartThemeQuoteColor, #5fa9d8);
     outline-offset: 2px;
