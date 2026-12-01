@@ -14,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-    const MODULE_CACHE_VERSION = '0.5.219';
+    const MODULE_CACHE_VERSION = '0.5.220';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -40,13 +40,14 @@
         window[RUNTIME_KEY] = runtime;
 
         try {
-            const [settingsStore, greetingMods, greetingTags, lorebookMods, branchingChats, chatVisibleEdit, chatHistory, personaCombination, characterDescriptionTags, chatCounts, settingsPanel, movingUiResize, movingUiDrag, movingUiFront, movingUiWindowManager, gallery] = await Promise.all([
+            const [settingsStore, greetingMods, greetingTags, lorebookMods, branchingChats, chatVisibleEdit, streamingScroll, chatHistory, personaCombination, characterDescriptionTags, chatCounts, settingsPanel, movingUiResize, movingUiDrag, movingUiFront, movingUiWindowManager, gallery] = await Promise.all([
                 loadModule('settings-store'),
                 loadModule('greeting-mods'),
                 loadModule('greeting-tags'),
                 loadModule('lorebook-mods'),
                 loadModule('branching-chats'),
                 loadModule('chat-visible-edit'),
+                loadModule('streaming-scroll'),
                 loadModule('chat-history'),
                 loadModule('persona-combination'),
                 loadModule('character-description-tags'),
@@ -69,6 +70,7 @@
             lorebookMods.initialize(context, settings);
             branchingChats.initialize(context, settings);
             chatVisibleEdit.initialize(context, settings);
+            streamingScroll.initialize(context);
             chatHistory.initialize(context, settings);
             personaCombination.initialize(context, settings);
             characterDescriptionTags.initialize(context, settings);
