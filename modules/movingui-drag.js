@@ -6,6 +6,7 @@ const MOVINGUI_PANEL_SELECTOR = [
     '.stplus-settings-window',
     '.stplus-branching-window',
     '.stplus-chat-history-window',
+    '.galleryImageDraggable',
 ].join(',');
 
 const LATE_LOADED_PANEL_SELECTOR = [
@@ -30,6 +31,7 @@ const SAVED_STATE_PANEL_SELECTOR = [
     '#groupMemberListPopout',
     '#summaryExtensionPopout',
     '#gallery',
+    '.galleryImageDraggable',
     '#movingDivs > div',
     MOVINGUI_PANEL_SELECTOR,
     '[data-dragged]',
@@ -224,6 +226,15 @@ function saveMovingUiState(panel) {
     };
     panel.dataset.dragged = 'true';
     context.saveSettingsDebounced?.();
+}
+
+// Gallery's slideshow has its own native-looking drag grip. Reuse the
+// canonical MovingUI writer when that grip finishes instead of adding a
+// competing second handle to the same window.
+export function saveMovingUiPosition(panel) {
+    if (!isMovingUiActive() || !(panel instanceof HTMLElement) || !panel.id) return false;
+    saveMovingUiState(panel);
+    return true;
 }
 
 function getHeader(panel) {

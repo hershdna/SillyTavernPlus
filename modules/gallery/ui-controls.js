@@ -1,6 +1,7 @@
 import { FAVORITES_CHANGED_EVENT, stplusGalleryConsumeResumeRequest, stplusGalleryFavoriteGalleryKey, stplusGalleryFavoriteIdentity, stplusGalleryGetFavoriteSet, stplusGalleryGetResumeSession, stplusGallerySaveResumeSession, stplusGallerySettings, stplusGallerySaveSettings, stplusGalleryToggleFavorite, isGalleryEnabled } from './settings.js';
 import { isVideoSource, MEDIA_DISPLAYED_EVENT, transitionTo } from './transitions.js';
 import { getCachedExternalGalleryPaths, omitFailedExternalMedia } from './gallery-controls.js';
+import { applySavedMovingUiState, saveMovingUiPosition } from '../movingui-drag.js';
 
 const GALLERY_FILE_TYPES = ['bmp', 'gif', 'jfif', 'jpeg', 'jpg', 'png', 'webp', 'mov', 'mp4', 'webm'];
 const MEDIA_LOAD_TIMEOUT_MS = 10000;
@@ -19,6 +20,7 @@ export function wireViewer(root) {
     ['zoom and pan', wireZoomAndPan],
     ['keyboard navigation', wireKeyboardNav],
     ['default viewer position', applyDefaultRect],
+    ['MovingUI position', applySavedMovingUiState],
     ['window repositioning', wireWindowDrag],
     ['fullscreen state', wireFullscreenStateSync],
   ];
@@ -874,6 +876,7 @@ function wireWindowDrag(root) {
     document.removeEventListener('pointerup', stop, true);
     document.removeEventListener('pointercancel', stop, true);
     root.classList.remove('stplus-gallery-window-dragging');
+    saveMovingUiPosition(root);
   };
 
   const move = (event) => {

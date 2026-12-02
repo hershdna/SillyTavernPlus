@@ -199,7 +199,9 @@ function isVideoGallerySource(source) {
 function openDirectThumbnailSlideshow(root, source) {
   const viewer = document.createElement('div');
   viewer.className = 'draggable galleryImageDraggable';
-  viewer.id = `stplus-gallery-slideshow-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  // One slideshow can be open at a time. A stable identity lets MovingUI
+  // store its geometry in the selected preset and restore it on next open.
+  viewer.id = 'stplus-gallery-slideshow';
   viewer.dataset.stplusGalleryDirectSlideshow = '1';
   viewer._stplusGalleryGalleryRoot = root;
   viewer.style.cssText = [
