@@ -24,20 +24,22 @@ function isAtBottom(chat = getChatElement()) {
     return Math.abs(chat.scrollHeight - chat.clientHeight - chat.scrollTop) <= BOTTOM_TOLERANCE;
 }
 
-function isReasoningMutation(mutation) {
+function isChatLayoutMutation(mutation) {
     const target = mutation.target instanceof Element ? mutation.target : mutation.target?.parentElement;
-    if (target?.closest?.('.mes_reasoning_details, .mes_reasoning, .mes_reasoning_header')) return true;
-    return Array.from(mutation.addedNodes ?? []).some((node) => node instanceof Element
-        && (node.matches?.('.mes_reasoning_details, .mes_reasoning, .mes_reasoning_header')
-            || node.querySelector?.('.mes_reasoning_details, .mes_reasoning, .mes_reasoning_header')));
+    if (target?.closest?.('#chat')) return true;
+    return Array.from(mutation.addedNodes ?? []).some((node) => {
+        const element = node instanceof Element ? node : node.parentElement;
+        return element?.closest?.('#chat');
+    });
 }
 
-function followReasoningLayout(force = false) {
+function followChatLayout(force = false) {
     if (!followStream) return;
     if (scrollFrame) window.cancelAnimationFrame(scrollFrame);
-    // ReasoningHandler updates several nested nodes. Scroll after that batch
-    // has committed, rather than before the new "Thought for…" header affects
-    // the message height and trips SillyTavern's 5px manual-scroll threshold.
+    // Send, stream, and reasoning UI each change chat height at different
+    // points in the generation lifecycle. Scroll after their layout batch has
+    // committed, rather than letting the new height trip SillyTavern's 5px
+    // manual-scroll threshold before the next native auto-scroll runs.
     scrollFrame = window.requestAnimationFrame(() => {
         scrollFrame = window.requestAnimationFrame(() => {
             scrollFrame = 0;
@@ -60,13 +62,20 @@ function bindEvents() {
     };
     on('GENERATION_STARTED', () => {
         followStream = isAtBottom();
+        if (followStream) followChatLayout();
     });
     const finish = () => {
-        if (followStream) followReasoningLayout(true);
+        if (followStream) followChatLayout(true);
         followStream = false;
     };
     on('GENERATION_ENDED', finish);
     on('GENERATION_STOPPED', finish);
+    // These events make the initial user-message insertion explicit. The
+    // observer below also covers APIs that render without emitting one of them.
+    on('MESSAGE_SENT', followChatLayout);
+    on('USER_MESSAGE_RENDERED', followChatLayout);
+    on('CHARACTER_MESSAGE_RENDERED', followChatLayout);
+    on('MESSAGE_UPDATED', followChatLayout);
 
     const chat = getChatElement();
     chat?.addEventListener('scroll', () => {
@@ -80,9 +89,10 @@ function bindEvents() {
 function installObserver() {
     if (observer || typeof MutationObserver !== 'function') return;
     observer = new MutationObserver((mutations) => {
-        if (followStream && mutations.some(isReasoningMutation)) followReasoningLayout();
+        if (followStream && mutations.some(isChatLayoutMutation)) followChatLayout();
     });
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    const chat = getChatElement();
+    if (chat) observer.observe(chat, { childList: true, subtree: true, characterData: true });
 }
 
 export function initialize(stContext) {
