@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, beginNativeAutoScrollLock, endNativeAutoScrollLock, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldRecoverStoppedGeneration, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -182,6 +182,14 @@ test('a failed API connection cannot strand branch generation state', () => {
     assert.equal(api.canStartBranchGeneration({ onlineStatus: 'no_connection' }), false);
     assert.equal(api.canStartBranchGeneration({ onlineStatus: 'connected' }), true);
     assert.equal(api.canStartBranchGeneration({}), true);
+});
+
+test('a stopped generation is recovered only after its stop control is gone', () => {
+    const api = loadApi();
+
+    assert.equal(api.shouldRecoverStoppedGeneration(true, false), true);
+    assert.equal(api.shouldRecoverStoppedGeneration(true, true), false);
+    assert.equal(api.shouldRecoverStoppedGeneration(false, false), false);
 });
 
 test('metadata-backed empty native swipes remain navigable without reviving placeholders', () => {

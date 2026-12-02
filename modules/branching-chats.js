@@ -7,6 +7,7 @@ const SCHEMA_VERSION = 4;
 const SIDECAR_SCHEMA_VERSION = 1;
 const SYNC_DELAY = 80;
 const SWIPE_SYNC_DELAY = 500;
+const STOPPED_GENERATION_RECOVERY_DELAY = 750;
 const NATIVE_AUTO_SCROLL_SETTING = 'auto_scroll_chat_to_bottom';
 const PERSIST_DELAY = 350;
 const CHAT_STATE_POLL_INTERVAL = 100;
@@ -62,6 +63,7 @@ let scrollRestoreSequence = 0;
 let nativeAutoScrollLock = null;
 let nativeSwipeScrollLockHeld = false;
 let graphHydration = null;
+let stoppedGenerationRecoveryTimer = null;
 const objectIdentityTokens = new WeakMap();
 let nextObjectIdentityToken = 1;
 
@@ -208,6 +210,32 @@ function isGenerationInProgress() {
     // API or another extension omits GENERATION_ENDED. Do not let that stale
     // fence disable a visible branch control after the core state is clear.
     return document.body?.dataset.generating === 'true';
+}
+
+function shouldRecoverStoppedGeneration(generating, stopVisible) {
+    // `stopGeneration()` hides its own stop control before the aborted request
+    // necessarily reaches Generate()'s finally/error cleanup. Only recover the
+    // native send state when that terminal UI is already gone but the generation
+    // flag remains stranded.
+    return generating === true && stopVisible === false;
+}
+
+function scheduleStoppedGenerationRecovery() {
+    window.clearTimeout(stoppedGenerationRecoveryTimer);
+    stoppedGenerationRecoveryTimer = window.setTimeout(() => {
+        stoppedGenerationRecoveryTimer = null;
+        const stop = document.getElementById('mes_stop');
+        const stopVisible = Boolean(stop && getComputedStyle(stop).display !== 'none');
+        const generating = document.body?.dataset.generating === 'true';
+        if (!shouldRecoverStoppedGeneration(generating, stopVisible)) return;
+
+        // This runs only after a user cancellation and only after native UI has
+        // remained stuck past the bounded grace period. Calling the official
+        // context method clears both the visual state and is_send_press, which
+        // restores click and Enter sending together.
+        getLiveContext()?.activateSendButtons?.();
+        scheduleSettledSwipeControlRefresh();
+    }, STOPPED_GENERATION_RECOVERY_DELAY);
 }
 
 function scheduleSettledSwipeControlRefresh() {
@@ -2590,6 +2618,8 @@ function bindEvents() {
         syncTimer = window.setTimeout(() => syncGraph(true), delay);
     };
     const onGenerationStarted = () => {
+        window.clearTimeout(stoppedGenerationRecoveryTimer);
+        stoppedGenerationRecoveryTimer = null;
         generationActive = true;
         window.clearTimeout(syncTimer);
         refreshMessageSwipeControls();
@@ -2862,7 +2892,10 @@ function bindEvents() {
     // emits GENERATION_STOPPED when the user presses Stop, and some API or
     // extension paths do not follow it with GENERATION_ENDED. Without this
     // reset, the branch controls stay blocked until a full page reload.
-    on('GENERATION_STOPPED', onGenerationEnded);
+    on('GENERATION_STOPPED', () => {
+        onGenerationEnded();
+        scheduleStoppedGenerationRecovery();
+    });
     on('CHAT_CHANGED', onChatChanged);
     on('CHAT_CREATED', onChatCreated);
     on('CHAT_LOADED', onChatLoaded);
@@ -2929,4 +2962,5 @@ export {
     compactGraph,
     hydrateGraph,
     getSidecarName,
+    shouldRecoverStoppedGeneration,
 };
