@@ -237,8 +237,12 @@ function getNativeAutoScrollOwner() {
 }
 
 function getNativeAutoScrollControl() {
-    const control = document.getElementById(NATIVE_AUTO_SCROLL_SETTING);
-    return control instanceof HTMLInputElement && control.type === 'checkbox' ? control : null;
+    const control = document.getElementById?.(NATIVE_AUTO_SCROLL_SETTING);
+    return typeof HTMLInputElement !== 'undefined'
+        && control instanceof HTMLInputElement
+        && control.type === 'checkbox'
+        ? control
+        : null;
 }
 
 function beginNativeAutoScrollLock() {
@@ -269,30 +273,11 @@ function beginNativeAutoScrollLock() {
         owner[NATIVE_AUTO_SCROLL_SETTING] = false;
         return true;
     }
-    // Older SillyTavern builds do not expose powerUserSettings through
-    // getContext(). The settings checkbox is their stable public UI pathway;
-    // click it so the private core setting changes too, then click it back.
-    const control = getNativeAutoScrollControl();
-    if (!control) return false;
-    const lock = nativeAutoScrollLock = {
-        owner: null,
-        previous: control.checked,
-        depth: 1,
-        control,
-        userChanged: false,
-        suppressControlChange: false,
-        onControlChange: null,
-    };
-    lock.onControlChange = () => {
-        if (!lock.suppressControlChange) lock.userChanged = true;
-    };
-    control.addEventListener('change', lock.onControlChange);
-    if (control.checked) {
-        lock.suppressControlChange = true;
-        control.click();
-        lock.suppressControlChange = false;
-    }
-    return true;
+    // Never use the visible settings checkbox as a fallback. Its input
+    // handler queues a real settings save, so a transient jump lock could be
+    // persisted as the user's preference after a refresh. On an unsupported
+    // legacy context, leave native auto-scroll alone instead.
+    return false;
 }
 
 function endNativeAutoScrollLock() {
@@ -305,11 +290,10 @@ function endNativeAutoScrollLock() {
     // explicit change instead of overwriting it with the old value.
     if (!userChanged && owner) {
         owner[NATIVE_AUTO_SCROLL_SETTING] = previous;
-    } else if (!userChanged && control && control.checked !== previous) {
-        // The checkbox event updates SillyTavern's private setting in older
-        // builds. Only restore when it still differs from the saved value;
-        // otherwise a user change made during the operation is preserved.
-        if (control.checked === false && previous === true) control.click();
+        // A different settings action can run while the temporary in-memory
+        // lock is held. Save the restored value as the final state so that
+        // action cannot persist the transient false value.
+        getLiveContext()?.saveSettingsDebounced?.();
     }
     nativeAutoScrollLock = null;
 }

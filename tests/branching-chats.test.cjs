@@ -16,9 +16,23 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, beginNativeAutoScrollLock, endNativeAutoScrollLock, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
+
+test('temporary native auto-scroll lock restores and persists the prior preference', () => {
+    const api = loadApi();
+    let saved = 0;
+    const power = { auto_scroll_chat_to_bottom: true };
+    api.setContext({ powerUserSettings: power, saveSettingsDebounced: () => saved++ });
+
+    assert.equal(api.beginNativeAutoScrollLock(), true);
+    assert.equal(power.auto_scroll_chat_to_bottom, false);
+    api.endNativeAutoScrollLock();
+
+    assert.equal(power.auto_scroll_chat_to_bottom, true);
+    assert.equal(saved, 1);
+});
 
 function node(id, parentId, sourceIndex, content, role = 'assistant', swipeIndex = 0) {
     return {
