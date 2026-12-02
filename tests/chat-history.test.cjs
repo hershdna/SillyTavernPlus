@@ -169,6 +169,20 @@ test('bookmark boundary retains summary when a later swipe changes the active br
     assert.equal(snapshot.newMessages.length, 1);
 });
 
+test('reload keeps a summary when branch node IDs are transiently unavailable', async () => {
+    const f = fixture();
+    await f.edit('Summary');
+    // During a branch reload, the chat can render before the tree module has
+    // restored message node IDs. The unchanged summarized messages remain an
+    // authoritative fallback for the visible summary and its bookmark.
+    f.metadata.stplusBranchingChats = { activePath: ['pending-node-a'] };
+
+    const snapshot = f.api.getSnapshot();
+    assert.equal(snapshot.record?.summary, 'Summary\n\n[[history:2]]');
+    assert.equal(snapshot.stale, false);
+    assert.equal(snapshot.anchorIndex, 1);
+});
+
 test('editing a previously summarized message invalidates the summary', async () => {
     const f = fixture(); await f.edit('Summary');
     f.chat[0].mes = 'Changed earlier event';

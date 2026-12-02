@@ -183,13 +183,19 @@ function getMessagePathId(message, index) {
     return `message:${index}:${swipeIndex}:${getMessageFingerprint(message)}`;
 }
 
-function getActivePathIds(chat) {
+function getCompleteActivePath(chat) {
     const branchMetadata = getMetadata()["stplusBranchingChats"];
     if (Array.isArray(branchMetadata?.activePath)
         && branchMetadata.activePath.length === chat.length
         && branchMetadata.activePath.every((id) => typeof id === 'string' && id)) {
         return branchMetadata.activePath.slice();
     }
+    return null;
+}
+
+function getActivePathIds(chat) {
+    const activePath = getCompleteActivePath(chat);
+    if (activePath) return activePath;
     return chat.map(getMessagePathId);
 }
 
@@ -286,9 +292,24 @@ function getRecordCoveragePath(record) {
     return record.pathIds.slice();
 }
 
+function getRecordCoverageLength(record) {
+    const anchorIndex = record?.pathIds?.indexOf(record?.anchorMessageId) ?? -1;
+    if (anchorIndex >= 0) return anchorIndex + 1;
+    return Array.isArray(record?.sourceFingerprints) ? record.sourceFingerprints.length : 0;
+}
+
+function recordSourcesMatch(record, messages) {
+    const coverageLength = getRecordCoverageLength(record);
+    return coverageLength > 0
+        && coverageLength <= messages.length
+        && record.sourceFingerprints?.slice(0, coverageLength)
+            .every((fingerprint, index) => fingerprint === messages[index]?.fingerprint) === true;
+}
+
 function getSnapshot() {
     const chat = getChat();
-    const pathIds = getActivePathIds(chat);
+    const completeBranchPath = getCompleteActivePath(chat);
+    const pathIds = completeBranchPath ?? chat.map(getMessagePathId);
     const messages = getSnapshotMessages(chat);
     messages.forEach((message, index) => { message.id = pathIds[index]; });
     const state = readState();
@@ -296,23 +317,32 @@ function getSnapshot() {
         .filter((record) => !record.archived && isPrefix(getRecordCoveragePath(record), pathIds))
         .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0)
             || (b.pathIds?.length ?? 0) - (a.pathIds?.length ?? 0));
-    const matchingRecord = matching[0] ?? null;
+    // Branch navigation reloads the chat before the tree module has always
+    // restored its node IDs. A summary is still valid in that short window
+    // when the messages through its bookmark are byte-for-byte unchanged.
+    // Use fingerprints only as a fallback after node-ID matching, never to
+    // bridge a changed summarized message onto another branch.
+    const fingerprintMatches = matching.length || completeBranchPath ? [] : state.records.slice().reverse()
+        .filter((record) => !record.archived && recordSourcesMatch(record, messages))
+        .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0)
+            || getRecordCoverageLength(b) - getRecordCoverageLength(a));
+    const matchingRecord = matching[0] ?? fingerprintMatches[0] ?? null;
     const staleRecord = matchingRecord
         ? null
         : state.records
             .filter((record) => !record.archived)
             .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))[0] ?? null;
     const record = matchingRecord ?? staleRecord;
-    const anchorIndex = record ? pathIds.indexOf(record.anchorMessageId) : -1;
+    const anchorIndexFromPath = record ? pathIds.indexOf(record.anchorMessageId) : -1;
+    const anchorIndex = anchorIndexFromPath >= 0
+        ? anchorIndexFromPath
+        : matchingRecord && recordSourcesMatch(record, messages)
+            ? getRecordCoverageLength(record) - 1
+            : -1;
     const anchorStillMatches = anchorIndex >= 0
         && (!record.anchorFingerprint || record.anchorFingerprint === messages[anchorIndex]?.fingerprint);
-    const anchorPathIndex = record?.pathIds?.indexOf(record.anchorMessageId) ?? -1;
-    const coverageLength = anchorPathIndex >= 0
-        ? anchorPathIndex + 1
-        : record?.sourceFingerprints?.length ?? 0;
-    const sourcesStillMatch = !record?.sourceFingerprints || record.sourceFingerprints
-        .slice(0, coverageLength)
-        .every((fingerprint, index) => fingerprint === messages[index]?.fingerprint);
+    const coverageLength = getRecordCoverageLength(record);
+    const sourcesStillMatch = !record?.sourceFingerprints || recordSourcesMatch(record, messages);
     const unbookmarked = record?.bookmarkFormat === 1 && !record.anchorMessageId;
     // Keep-and-use records are explicitly approved for this exact chat/path
     // and source snapshot. Honor that decision while calculating the view as
