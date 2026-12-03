@@ -2076,6 +2076,16 @@ function getBranchSwipeAction(node, siblings, direction) {
     return { type: 'generate' };
 }
 
+function getStoredNativeSwipeAction(messageIndex, direction) {
+    const node = getActiveChatNode(messageIndex);
+    if (!node) return null;
+    const action = getBranchSwipeAction(node, getDepthSiblings(node), direction);
+    // Native right-swipe always grows its local swipes array when a branch
+    // jump has reloaded this message as the endpoint. Only intercept an
+    // already-stored sibling; leave genuinely new swipes to the native path.
+    return action.type === 'jump' && action.node ? { node, action } : null;
+}
+
 function createBranchSwipeButton(direction, node, enabled, title) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -2338,6 +2348,30 @@ function handleNativeSwipeClick(event) {
     const swipeControl = event.target.closest('#chat .swipe_left, #chat .swipe_right');
     if (!swipeControl) return;
     const sourceIndex = Number(swipeControl.closest('.mes[mesid]')?.getAttribute('mesid'));
+    const direction = swipeControl.matches('.swipe_left') ? 'left' : 'right';
+    const storedSwipe = Number.isInteger(sourceIndex)
+        ? getStoredNativeSwipeAction(sourceIndex, direction)
+        : null;
+    if (storedSwipe) {
+        // SillyTavern's endpoint arrow does not know that a sibling retained
+        // in our branch tree is an existing swipe after a branch reload. Stop
+        // its overswipe generation and navigate the stored sibling exactly as
+        // the branch-aware controls do.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (branchSwipeInProgress || isGenerationInProgress()) return;
+        const anchor = captureChatScrollAnchor(sourceIndex, swipeControl);
+        branchSwipeInProgress = true;
+        const ownsScrollLock = beginNativeAutoScrollLock();
+        void navigateToSwipe(storedSwipe.action.node, anchor)
+            .catch((error) => console.warn('[SillyTavernPlus] Stored native swipe navigation failed:', error))
+            .finally(() => {
+                if (ownsScrollLock) endNativeAutoScrollLock();
+                branchSwipeInProgress = false;
+                refreshMessageSwipeControls();
+            });
+        return;
+    }
     pendingNativeSwipeScrollAnchor = captureChatScrollAnchor(sourceIndex, swipeControl);
     if (pendingNativeSwipeScrollAnchor && !nativeSwipeScrollLockHeld) {
         nativeSwipeScrollLockHeld = beginNativeAutoScrollLock();

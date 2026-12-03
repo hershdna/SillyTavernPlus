@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldRecoverStoppedGeneration, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldRecoverStoppedGeneration, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -156,6 +156,20 @@ test('previous-message swipe navigation follows depth sibling rules', () => {
     assert.equal(api.getBranchSwipeAction(user1, users, 'left').type, 'jump');
     assert.equal(api.getBranchSwipeAction(user1, users, 'left').node.id, user2.id);
     assert.equal(api.getBranchSwipeAction(user1, [user1], 'right').type, 'none');
+});
+
+test('native endpoint right arrow reuses a stored branch sibling before generating', () => {
+    const api = loadApi();
+    const first = node('first', 'parent', 2, 'Reply 1', 'assistant', 0);
+    const second = node('second', 'parent', 2, 'Reply 2', 'assistant', 1);
+    api.setGraph({ nodes: { first, second }, activePath: ['first'] });
+    api.setContext({ chat: [{ mes: 'Reply 1', swipe_id: 0, swipes: ['Reply 1'] }] });
+
+    const action = api.getStoredNativeSwipeAction(0, 'right');
+
+    assert.equal(action.node.id, 'first');
+    assert.equal(action.action.type, 'jump');
+    assert.equal(action.action.node.id, 'second');
 });
 
 test('jump path follows the longest available continuation from a selected swipe', () => {
