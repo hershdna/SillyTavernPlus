@@ -280,6 +280,20 @@ function getVisibleTextHunk(before, after) {
     };
 }
 
+function hunkTouchesUnmappedRenderedText(sourceMap, hunk) {
+    const isInsertion = hunk.renderedStart === hunk.renderedEnd;
+    return sourceMap.segments.some((segment) => {
+        if (segment.sourceStart !== null) return false;
+        // A deletion/replacement is unsafe whenever it removes text from a
+        // rendered-only node. For an insertion, only reject a caret that is
+        // actually inside that node; its edge can be mapped to the adjacent
+        // real source text.
+        return isInsertion
+            ? hunk.renderedStart > segment.renderedStart && hunk.renderedStart < segment.renderedEnd
+            : segment.renderedStart < hunk.renderedEnd && segment.renderedEnd > hunk.renderedStart;
+    });
+}
+
 function escapeInsertedText(text) {
     return text
         .replaceAll('&', '&amp;')
@@ -304,11 +318,16 @@ function getInsertedSourceText(edit, text) {
 
 function applyVisibleTextEdit(edit, currentRenderedText) {
     if (currentRenderedText === edit.sourceMap.renderedText) return edit.originalSource;
-    if (!edit.sourceMap.complete) {
-        throw new Error('Could not map the rendered message back to its source text.');
-    }
 
     const hunk = getVisibleTextHunk(edit.sourceMap.renderedText, currentRenderedText);
+    // Native formatters can add rendered-only nodes (for example an inline
+    // UI decoration) which deliberately have no matching source substring.
+    // That must not make otherwise independent, source-backed text edits
+    // fail. Preserve the strict protection only when the user's delta
+    // actually touches one of those unmappable nodes.
+    if (hunkTouchesUnmappedRenderedText(edit.sourceMap, hunk)) {
+        throw new Error('Could not map the edited rendered text back to its source.');
+    }
     const ranges = edit.sourceMap.segments
         .filter((segment) => segment.renderedStart < hunk.renderedEnd && segment.renderedEnd > hunk.renderedStart)
         .map((segment) => ({

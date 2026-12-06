@@ -123,6 +123,42 @@ test('formatted edits refuse ambiguous replacements spanning separate markup sec
     );
 });
 
+test('formatted edits still save mapped text when another rendered node has no source match', () => {
+    const api = loadApi();
+    const edit = {
+        originalSource: '<p>Before</p><p>After</p>',
+        sourceMap: {
+            renderedText: 'Before•After',
+            complete: false,
+            segments: [
+                { renderedStart: 0, renderedEnd: 6, sourceStart: 3, sourceEnd: 9, sourceOffsets: [3, 4, 5, 6, 7, 8, 9] },
+                { renderedStart: 6, renderedEnd: 7, sourceStart: null, sourceEnd: null, sourceOffsets: null },
+                { renderedStart: 7, renderedEnd: 12, sourceStart: 16, sourceEnd: 21, sourceOffsets: [16, 17, 18, 19, 20, 21] },
+            ],
+        },
+    };
+
+    assert.equal(api.applyVisibleTextEdit(edit, 'Before•Later'), '<p>Before</p><p>Later</p>');
+});
+
+test('formatted edits still reject a change to rendered-only text', () => {
+    const api = loadApi();
+    const edit = {
+        originalSource: '<p>Before</p><p>After</p>',
+        sourceMap: {
+            renderedText: 'Before•After',
+            complete: false,
+            segments: [
+                { renderedStart: 0, renderedEnd: 6, sourceStart: 3, sourceEnd: 9, sourceOffsets: [3, 4, 5, 6, 7, 8, 9] },
+                { renderedStart: 6, renderedEnd: 7, sourceStart: null, sourceEnd: null, sourceOffsets: null },
+                { renderedStart: 7, renderedEnd: 12, sourceStart: 16, sourceEnd: 21, sourceOffsets: [16, 17, 18, 19, 20, 21] },
+            ],
+        },
+    };
+
+    assert.throws(() => api.applyVisibleTextEdit(edit, 'BeforeAfter'), /Could not map the edited rendered text/);
+});
+
 test('HTML entities stay aligned with their visible text during mapping', () => {
     const api = loadApi();
     const mapped = api.normalizeMappingText('&lt;div&gt;');
