@@ -103,7 +103,7 @@ test('pasted HTML can replace an empty markup-only message', () => {
     assert.equal(api.applyVisibleTextEdit(edit, pasted), pasted);
 });
 
-test('formatted edits refuse ambiguous replacements spanning separate markup sections', () => {
+test('formatted edits replace selections spanning separate markup sections', () => {
     const api = loadApi();
     const edit = {
         originalSource: '<p>One</p><p>Two</p>',
@@ -117,9 +117,9 @@ test('formatted edits refuse ambiguous replacements spanning separate markup sec
         },
     };
 
-    assert.throws(
-        () => api.applyVisibleTextEdit(edit, 'ONETWO'),
-        /spans formatted source sections/,
+    assert.equal(
+        api.removeEmptyHtmlBlocks(api.applyVisibleTextEdit(edit, 'ONETWO')),
+        '<p>ONETWO</p>',
     );
 });
 

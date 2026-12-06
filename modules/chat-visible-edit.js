@@ -340,21 +340,6 @@ function applyVisibleTextEdit(edit, currentRenderedText) {
         }));
     const insertedText = getInsertedSourceText(edit, hunk.insertedText);
 
-    // A contenteditable surface permits several independent edits before the
-    // user presses Confirm. Our source mapper intentionally preserves the
-    // original markup instead of serializing the DOM, so it has no safe way
-    // to distinguish two separated edits from one replacement that crosses
-    // an HTML/Markdown boundary. Refuse that ambiguous operation rather than
-    // flattening the untouched source markup between the two edits.
-    if (ranges.length > 1) {
-        const sourceStart = Math.min(...ranges.map((range) => range.start));
-        const sourceEnd = Math.max(...ranges.map((range) => range.end));
-        const replacedSource = edit.originalSource.slice(sourceStart, sourceEnd);
-        if (looksLikeSourceMarkup(replacedSource) && insertedText.length > 0) {
-            throw new Error('This edit spans formatted source sections. Confirm each section separately to preserve its markup.');
-        }
-    }
-
     if (!ranges.length) {
         const sourceBoundary = getSourceBoundary(edit.sourceMap, hunk.renderedStart);
         if (sourceBoundary === null) {
@@ -375,6 +360,11 @@ function applyVisibleTextEdit(edit, currentRenderedText) {
     let inserted = false;
     for (const range of ranges) {
         result += edit.originalSource.slice(sourceCursor, range.start);
+        // A replacement that crosses source sections belongs at its original
+        // leading edge, just as a normal editable selection does. Remaining
+        // selected text is removed from later sections, while their wrappers
+        // are retained until empty-block cleanup removes only those made
+        // empty by the edit.
         if (!inserted) {
             result += insertedText;
             inserted = true;
