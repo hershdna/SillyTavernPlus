@@ -12,20 +12,23 @@ function loadApi() {
     return sandbox.api;
 }
 
-test('formatted edits persist display metadata on the active swipe', () => {
+test('formatted edits preserve tree identity while updating active-swipe display metadata', () => {
     const api = loadApi();
     const message = {
         mes: 'source text',
         extra: { display_text: 'edited visible text', media: ['kept'] },
         swipes: ['source text'],
         swipe_id: 0,
-        swipe_info: [{ extra: { display_text: 'old visible text' } }],
+        swipe_info: [{ extra: { display_text: 'old visible text', stplusBranchingNodeId: 'node-1' } }],
     };
 
     api.syncMessageSwipe(message);
 
     assert.equal(message.swipes[0], 'source text');
-    assert.deepEqual(message.swipe_info[0].extra, message.extra);
+    assert.deepEqual(JSON.parse(JSON.stringify(message.swipe_info[0].extra)), {
+        ...message.extra,
+        stplusBranchingNodeId: 'node-1',
+    });
     assert.notEqual(message.swipe_info[0].extra, message.extra);
 });
 

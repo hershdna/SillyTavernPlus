@@ -1214,9 +1214,17 @@ function syncMessageSwipe(message, text = message?.mes) {
     if (!message.swipe_info[index] || typeof message.swipe_info[index] !== 'object') {
         message.swipe_info[index] = {};
     }
-    message.swipe_info[index].extra = typeof structuredClone === 'function'
+    const displayExtra = typeof structuredClone === 'function'
         ? structuredClone(message.extra ?? {})
         : JSON.parse(JSON.stringify(message.extra ?? {}));
+    // Tree identity lives on each native swipe, while display metadata lives
+    // on the message. Replacing the whole object drops the node ID; the next
+    // tree reconciliation then mistakes this edited swipe for a new reply.
+    const existingExtra = message.swipe_info[index].extra;
+    message.swipe_info[index].extra = {
+        ...(existingExtra && typeof existingExtra === 'object' ? existingExtra : {}),
+        ...displayExtra,
+    };
 }
 
 async function emitMessageEvent(name, messageId) {
