@@ -5,7 +5,17 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 function loadApi() {
-    class FakeElement {}
+    class FakeElement {
+        constructor() {
+            this.listeners = new Map();
+        }
+
+        addEventListener(name, handler) {
+            const handlers = this.listeners.get(name) ?? [];
+            handlers.push(handler);
+            this.listeners.set(name, handlers);
+        }
+    }
     const chat = new FakeElement();
     const sandbox = vm.createContext({
         console,
@@ -25,7 +35,7 @@ function loadApi() {
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/streaming-scroll.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, requestStreamFollowing, noteUserScrollIntent, handleChatScroll, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
+    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, followOutgoingMessage, requestStreamFollowing, noteUserScrollIntent, handleChatScroll, bindEvents, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
     return { api: sandbox.api, chat };
 }
 
@@ -40,21 +50,20 @@ test('stream following accepts the native five-pixel bottom tolerance', () => {
     assert.equal(api.isAtBottom(), false);
 });
 
-test('stream-follow scrolls after the initial send layout has committed', () => {
-    const { api } = loadApi();
-    let scrolls = 0;
-    api.setContext({ scrollChatToBottom: () => scrolls++ });
+test('stream-follow directly reaches the bottom without native scroll gating', () => {
+    const { api, chat } = loadApi();
+    chat.scrollHeight = 1400;
+    chat.clientHeight = 400;
+    chat.scrollTop = 0;
     api.setFollowStream(true);
 
     api.followChatLayout();
 
-    assert.equal(scrolls, 1);
+    assert.equal(chat.scrollTop, 1400);
 });
 
 test('a send begun at bottom keeps following after its new layout is inserted', () => {
     const { api, chat } = loadApi();
-    let scrolls = 0;
-    api.setContext({ scrollChatToBottom: () => scrolls++ });
     chat.scrollHeight = 1200;
     chat.clientHeight = 400;
     chat.scrollTop = 800;
@@ -71,13 +80,28 @@ test('a send begun at bottom keeps following after its new layout is inserted', 
     api.startFollowingStream();
 
     assert.equal(api.getFollowStream(), true);
-    assert.equal(scrolls, 1);
+    assert.equal(chat.scrollTop, 1400);
+});
+
+test('Enter starts following at outgoing-message render before generation starts', () => {
+    const { api, chat } = loadApi();
+    chat.scrollHeight = 1000;
+    chat.clientHeight = 400;
+    chat.scrollTop = 600;
+    const target = Object.assign(new (Object.getPrototypeOf(chat).constructor)(), {
+        closest: selector => selector.includes('#send_textarea') ? {} : null,
+    });
+
+    api.rememberBottomBeforeSend({ type: 'keydown', key: 'Enter', target });
+    chat.scrollHeight = 1350;
+    api.followOutgoingMessage();
+
+    assert.equal(api.getFollowStream(), true);
+    assert.equal(chat.scrollTop, 1350);
 });
 
 test('branch generation explicitly starts stream following after a branch jump', () => {
     const { api, chat } = loadApi();
-    let scrolls = 0;
-    api.setContext({ scrollChatToBottom: () => scrolls++ });
     chat.scrollHeight = 1400;
     chat.clientHeight = 400;
     chat.scrollTop = 250;
@@ -86,18 +110,22 @@ test('branch generation explicitly starts stream following after a branch jump',
     api.startFollowingStream();
 
     assert.equal(api.getFollowStream(), true);
-    // The explicit request anchors immediately, then generation startup
-    // follows again after the initial streaming layout is committed.
-    assert.equal(scrolls, 2);
+    assert.equal(chat.scrollTop, 1400);
+});
+
+test('swipe-button clicks are not registered as manual scroll intent', () => {
+    const { api, chat } = loadApi();
+    api.bindEvents();
+
+    // Clicking a control inside #chat must not opt out of following. A wheel
+    // or touch move still does, because those are actual scroll gestures.
+    assert.equal(chat.listeners.has('pointerdown'), false);
+    assert.equal(chat.listeners.has('wheel'), true);
+    assert.equal(chat.listeners.has('touchmove'), true);
 });
 
 test('a token-free multi-paragraph stream follows every layout update', () => {
     const { api, chat } = loadApi();
-    api.setContext({
-        scrollChatToBottom: () => {
-            chat.scrollTop = chat.scrollHeight - chat.clientHeight;
-        },
-    });
     chat.clientHeight = 400;
     chat.scrollHeight = 1000;
     chat.scrollTop = 600;
@@ -111,7 +139,7 @@ test('a token-free multi-paragraph stream follows every layout update', () => {
         api.handleChatScroll();
         api.followChatLayout();
         assert.equal(api.getFollowStream(), true);
-        assert.equal(chat.scrollTop, scrollHeight - chat.clientHeight);
+        assert.equal(chat.scrollTop, scrollHeight);
     }
 });
 

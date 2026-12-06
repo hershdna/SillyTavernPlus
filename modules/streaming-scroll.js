@@ -7,7 +7,7 @@ let listenersBound = false;
 let observer = null;
 let scrollFrame = 0;
 let sendStartedAtBottom = false;
-let programmaticScrollFrame = 0;
+let programmaticScrollUntil = 0;
 let userScrollIntentUntil = 0;
 
 function getLiveContext() {
@@ -48,13 +48,16 @@ function followChatLayout(force = false) {
         scrollFrame = window.requestAnimationFrame(() => {
             scrollFrame = 0;
             if (!force && !followStream) return;
-            // Core can dispatch the resulting scroll event after a later
-            // layout pass. Keep that programmatic event from looking like the
-            // user manually opted out of stream following.
-            programmaticScrollFrame = window.requestAnimationFrame(() => {
-                programmaticScrollFrame = 0;
-            });
-            getLiveContext()?.scrollChatToBottom?.();
+            const chat = getChatElement();
+            if (!chat) return;
+            // Do not delegate this to SillyTavern's scrollChatToBottom(). That
+            // method is itself guarded by its stale "was at bottom" snapshot,
+            // precisely the snapshot that becomes false when Thought/reasoning
+            // UI appears before the first stream token. Once we have elected
+            // to follow, directly own the scroll position until the user makes
+            // an actual scrolling gesture.
+            programmaticScrollUntil = Date.now() + 250;
+            chat.scrollTop = chat.scrollHeight;
         });
     });
 }
@@ -62,6 +65,8 @@ function followChatLayout(force = false) {
 function rememberBottomBeforeSend(event) {
     const target = event?.target instanceof Element ? event.target : null;
     const isSendButton = target?.closest?.('#send_but, #send_button');
+    const isChatGenerationControl = event?.type === 'pointerdown'
+        && target?.closest?.('#chat .mes, #chat .swipe_left, #chat .swipe_right');
     const isPlainEnter = event?.type === 'keydown'
         && event.key === 'Enter'
         && !event.shiftKey
@@ -69,7 +74,12 @@ function rememberBottomBeforeSend(event) {
         && !event.altKey
         && !event.metaKey
         && target?.closest?.('#send_textarea');
-    if (isSendButton || isPlainEnter) sendStartedAtBottom = isAtBottom();
+    // Capture before any native handler inserts a user message, Thought UI,
+    // or a regenerated swipe. The same baseline works for Send, regenerate,
+    // and prior-message swipe generation.
+    if (isSendButton || isChatGenerationControl || isPlainEnter) {
+        sendStartedAtBottom = isAtBottom();
+    }
 }
 
 function startFollowingStream() {
@@ -83,6 +93,15 @@ function startFollowingStream() {
     followStream = followStream || sendStartedAtBottom || isAtBottom();
     sendStartedAtBottom = false;
     if (followStream) followChatLayout();
+}
+
+function followOutgoingMessage() {
+    // MESSAGE_SENT/USER_MESSAGE_RENDERED may precede GENERATION_STARTED.
+    // Start the direct follower here when the user sent from the bottom so
+    // the outgoing message, Thought UI, and the first assistant content all
+    // share one continuous scroll session.
+    if (sendStartedAtBottom) followStream = true;
+    if (followStream) followChatLayout(true);
 }
 
 function requestStreamFollowing(event) {
@@ -99,7 +118,10 @@ function requestStreamFollowing(event) {
 function noteUserScrollIntent() {
     // Scroll events do not identify their origin. In particular, browsers can
     // deliver one after a layout shift or a delayed native bottom scroll. Only
-    // allow a real user scroll gesture to opt out of stream following.
+    // allow a real user *scroll* gesture to opt out of stream following.
+    // Do not use pointerdown here: message actions and swipe buttons live in
+    // #chat, so merely clicking Generate used to immediately disable stream
+    // following before the first generated layout was rendered.
     userScrollIntentUntil = Date.now() + USER_SCROLL_INTENT_MS;
 }
 
@@ -108,7 +130,7 @@ function hasUserScrollIntent() {
 }
 
 function handleChatScroll() {
-    if (followStream && !programmaticScrollFrame && hasUserScrollIntent() && !isAtBottom()) {
+    if (followStream && Date.now() > programmaticScrollUntil && hasUserScrollIntent() && !isAtBottom()) {
         followStream = false;
     }
 }
@@ -133,8 +155,8 @@ function bindEvents() {
     on('GENERATION_STOPPED', finish);
     // These events make the initial user-message insertion explicit. The
     // observer below also covers APIs that render without emitting one of them.
-    on('MESSAGE_SENT', followChatLayout);
-    on('USER_MESSAGE_RENDERED', followChatLayout);
+    on('MESSAGE_SENT', followOutgoingMessage);
+    on('USER_MESSAGE_RENDERED', followOutgoingMessage);
     on('CHARACTER_MESSAGE_RENDERED', followChatLayout);
     on('MESSAGE_UPDATED', followChatLayout);
     window.addEventListener?.('stplus:stream-follow-request', requestStreamFollowing);
@@ -142,8 +164,7 @@ function bindEvents() {
     const chat = getChatElement();
     chat?.addEventListener('scroll', handleChatScroll, { passive: true });
     chat?.addEventListener('wheel', noteUserScrollIntent, { passive: true });
-    chat?.addEventListener('touchstart', noteUserScrollIntent, { passive: true });
-    chat?.addEventListener('pointerdown', noteUserScrollIntent, { passive: true });
+    chat?.addEventListener('touchmove', noteUserScrollIntent, { passive: true });
     // Capture before SillyTavern's send handlers mutate #chat. Keyboard
     // coverage handles Enter-to-send; pointer coverage handles the button.
     document.addEventListener('pointerdown', rememberBottomBeforeSend, true);
