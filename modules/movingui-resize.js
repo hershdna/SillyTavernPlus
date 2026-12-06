@@ -35,6 +35,10 @@ let context = null;
 let settings = null;
 const managedPanels = new Map();
 const originalResizeConstraints = new Map();
+// Once a window has been resized, its saved MovingUI rectangle is the source
+// of truth. Late content/layout work must not move that rectangle.
+const resizedPanels = new WeakSet();
+const activeResizes = new WeakSet();
 
 function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
@@ -108,8 +112,25 @@ function saveMovingUiState(panel) {
         transform: panel.style.transform || 'none',
     };
     panel.dataset.dragged = 'true';
+    resizedPanels.add(panel);
     context.saveSettingsDebounced?.();
     context.eventSource?.emit?.('resizeUI', panel.id);
+}
+
+// Global UI refreshes occur after third-party windows update their contents.
+// Most panels keep their viewport rectangle naturally, but a few layouts can
+// shift a fixed/absolute child after a user resize. Restore only left/top from
+// the canonical native MovingUI state; width and height stay untouched so the
+// content update itself is not interfered with.
+export function restoreSavedViewportPosition(panel, savedState = context?.powerUserSettings?.movingUIState?.[panel?.id]) {
+    if (!(panel instanceof HTMLElement) || !savedState || typeof savedState !== 'object') return false;
+    const left = Number(savedState.left);
+    const top = Number(savedState.top);
+    if (!Number.isFinite(left) || !Number.isFinite(top)) return false;
+    const rect = panel.getBoundingClientRect();
+    if (Math.abs(rect.left - left) < 0.5 && Math.abs(rect.top - top) < 0.5) return false;
+    setPanelViewportPosition(panel, left, top);
+    return true;
 }
 
 function addResizeHandles(panel) {
@@ -132,6 +153,7 @@ function addResizeHandles(panel) {
         if (!matchesPointer(event)) return;
         const handle = resizeState.handle;
         resizeState = null;
+        activeResizes.delete(panel);
         if (event.pointerId !== undefined && handle.hasPointerCapture?.(event.pointerId)) {
             handle.releasePointerCapture(event.pointerId);
         }
@@ -192,6 +214,7 @@ function addResizeHandles(panel) {
                 return;
             }
             const rect = normalizePanelPosition(panel);
+            activeResizes.add(panel);
             const styles = getComputedStyle(panel);
             resizeState = {
                 corner,
@@ -242,6 +265,8 @@ function addResizeHandles(panel) {
 
     return () => {
         resizeState = null;
+        activeResizes.delete(panel);
+        resizedPanels.delete(panel);
         document.removeEventListener('mousemove', resizeWithMouse);
         document.removeEventListener('mouseup', stopMouseResize);
         document.removeEventListener('pointermove', resizeWithPointer);
@@ -275,6 +300,9 @@ export function refresh() {
     for (const panel of candidates) {
         if (!managedPanels.has(panel)) applySavedMovingUiState(panel);
         applyResizeConstraints(panel);
+        if (managedPanels.has(panel) && resizedPanels.has(panel) && !activeResizes.has(panel)) {
+            restoreSavedViewportPosition(panel);
+        }
         if (!managedPanels.has(panel)) managedPanels.set(panel, addResizeHandles(panel));
     }
     for (const [panel, cleanup] of managedPanels) {

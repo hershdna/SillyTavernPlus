@@ -110,32 +110,6 @@ test('slideshow navigation matches equivalent encoded gallery URLs', () => {
     assert.equal(sandbox.helpers.normalizeGalleryUrls([list[0], list[0].replace('Yes,', 'Yes%2C')]).length, 1);
 });
 
-test('slideshow restores a resized MovingUI window viewport anchor after media layout drifts', () => {
-    const source = fs.readFileSync(path.join(__dirname, '../modules/gallery/ui-controls.js'), 'utf8')
-        .replace(/^import .*;\r?\n/gm, '')
-        .replace(/^export /gm, '');
-    class Element {}
-    const sandbox = {
-        HTMLElement: Element,
-        URL,
-        location: { href: 'http://127.0.0.1:8000/' },
-        setPanelViewportPosition(panel, left, top) {
-            panel.style.left = `${left}px`;
-            panel.style.top = `${top}px`;
-        },
-    };
-    vm.runInNewContext(`${source}\nthis.restore = restoreViewportAnchor;`, sandbox);
-    const panel = Object.assign(new Element(), {
-        style: {},
-        getBoundingClientRect: () => ({ left: 620, top: 410 }),
-    });
-    assert.equal(sandbox.restore(panel, { left: 240, top: 160 }), true);
-    assert.equal(panel.style.left, '240px');
-    assert.equal(panel.style.top, '160px');
-    panel.getBoundingClientRect = () => ({ left: 240.2, top: 160.2 });
-    assert.equal(sandbox.restore(panel, { left: 240, top: 160 }), false);
-});
-
 test('external refresh rebuilds pages and restores previously deleted records', () => {
     const source = fs.readFileSync(path.join(__dirname, '../modules/gallery/gallery-controls.js'), 'utf8')
         .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');

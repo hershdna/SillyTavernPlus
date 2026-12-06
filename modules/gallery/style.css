@@ -487,9 +487,6 @@
   display: flex !important;
   flex-direction: column;
   overflow: hidden;
-  /* A slideshow replaces and resizes its media layers frequently. Keep those
-     layout changes inside the already-sized floating MovingUI window. */
-  contain: layout;
   background: #000 !important;
   transition: opacity 80ms ease;
 }
