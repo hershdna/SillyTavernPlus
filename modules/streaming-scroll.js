@@ -77,9 +77,23 @@ function startFollowingStream() {
     // UI has increased #chat's height. Prefer the position captured at the
     // actual send gesture so that UI insertion is never misread as a manual
     // user scroll away from the bottom.
-    followStream = sendStartedAtBottom || isAtBottom();
+    // A branch swipe can explicitly opt into following before SillyTavern
+    // emits GENERATION_STARTED. Preserve that request instead of replacing it
+    // with the temporarily non-bottom position left by the branch jump.
+    followStream = followStream || sendStartedAtBottom || isAtBottom();
     sendStartedAtBottom = false;
     if (followStream) followChatLayout();
+}
+
+function requestStreamFollowing(event) {
+    // Branch generation does not begin with a compose-box send gesture: it
+    // replaces the visible continuation, then asks SillyTavern to regenerate.
+    // Treat that operation as an explicit request to follow the new stream so
+    // the first generated content cannot start below the viewport.
+    if (!event?.detail?.force && !isAtBottom()) return;
+    followStream = true;
+    sendStartedAtBottom = false;
+    followChatLayout(true);
 }
 
 function noteUserScrollIntent() {
@@ -123,6 +137,7 @@ function bindEvents() {
     on('USER_MESSAGE_RENDERED', followChatLayout);
     on('CHARACTER_MESSAGE_RENDERED', followChatLayout);
     on('MESSAGE_UPDATED', followChatLayout);
+    window.addEventListener?.('stplus:stream-follow-request', requestStreamFollowing);
 
     const chat = getChatElement();
     chat?.addEventListener('scroll', handleChatScroll, { passive: true });

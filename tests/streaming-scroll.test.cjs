@@ -25,7 +25,7 @@ function loadApi() {
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/streaming-scroll.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, noteUserScrollIntent, handleChatScroll, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
+    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, requestStreamFollowing, noteUserScrollIntent, handleChatScroll, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
     return { api: sandbox.api, chat };
 }
 
@@ -72,6 +72,23 @@ test('a send begun at bottom keeps following after its new layout is inserted', 
 
     assert.equal(api.getFollowStream(), true);
     assert.equal(scrolls, 1);
+});
+
+test('branch generation explicitly starts stream following after a branch jump', () => {
+    const { api, chat } = loadApi();
+    let scrolls = 0;
+    api.setContext({ scrollChatToBottom: () => scrolls++ });
+    chat.scrollHeight = 1400;
+    chat.clientHeight = 400;
+    chat.scrollTop = 250;
+
+    api.requestStreamFollowing({ detail: { force: true } });
+    api.startFollowingStream();
+
+    assert.equal(api.getFollowStream(), true);
+    // The explicit request anchors immediately, then generation startup
+    // follows again after the initial streaming layout is committed.
+    assert.equal(scrolls, 2);
 });
 
 test('a token-free multi-paragraph stream follows every layout update', () => {

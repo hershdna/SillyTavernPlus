@@ -2208,6 +2208,12 @@ function refreshMessageSwipeControls() {
 let branchSwipeInProgress = false;
 let pendingNativeSwipeScrollAnchor = null;
 
+function requestBranchGenerationStreamFollow() {
+    window.dispatchEvent(new CustomEvent('stplus:stream-follow-request', {
+        detail: { force: true, reason: 'branch-swipe-generation' },
+    }));
+}
+
 async function generateFromPreviousAssistant(node, scrollAnchor = null) {
     const liveContext = getLiveContext();
     if (!node || node.role === 'user' || typeof liveContext?.generate !== 'function') return;
@@ -2230,6 +2236,7 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
         }
         const currentChat = getChat();
         if (currentChat.length > 0) {
+            requestBranchGenerationStreamFollow();
             await getLiveContext().swipe.right(null, { forceMesId: currentChat.length - 1 });
         }
         return;
@@ -2247,6 +2254,7 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
     // again, producing the visible jump-to-bottom/jump-back oscillation.
     await jumpToSelected(parent.id, { openLongestBranch: false, scrollToNodeId: parent.id });
     try {
+        requestBranchGenerationStreamFollow();
         await generateBranchReply(getLiveContext());
     } finally {
         // GENERATION_ENDED is the normal cleanup path, but Generate() can
