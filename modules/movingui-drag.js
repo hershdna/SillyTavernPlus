@@ -180,9 +180,14 @@ function bindPresetPersistence() {
 }
 
 function getContainingBlockPosition(panel, left, top) {
-    const position = getComputedStyle(panel).position;
     const offsetParent = panel.offsetParent;
-    if (position === 'fixed' || !(offsetParent instanceof HTMLElement)) return { left, top };
+    // A fixed panel normally has no offsetParent and uses viewport pixels.
+    // A transformed ancestor (such as #movingDivs) becomes its containing
+    // block, however, and browsers expose that element as offsetParent. In
+    // that case left/top must be converted to the containing block just like
+    // an absolutely positioned panel. Treating it as viewport-relative saves
+    // coordinates that drift on the next layout or media change.
+    if (!(offsetParent instanceof HTMLElement)) return { left, top };
 
     const parentRect = offsetParent.getBoundingClientRect();
     return {

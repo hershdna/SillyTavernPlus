@@ -1,0 +1,54 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+
+function loadApi() {
+    class FakeElement {}
+    const sandbox = vm.createContext({
+        console,
+        HTMLElement: FakeElement,
+        Element: FakeElement,
+        document: {},
+        window: {},
+        getComputedStyle: () => ({ position: 'fixed' }),
+    });
+    const source = fs.readFileSync(path.join(__dirname, '../modules/movingui-drag.js'), 'utf8')
+        .replace(/^import .*;\r?\n/gm, '')
+        .replace(/^export /gm, '');
+    vm.runInContext(source + '\nthis.api = { getContainingBlockPosition, setPanelViewportPosition };', sandbox);
+    return { api: sandbox.api, FakeElement };
+}
+
+test('fixed panels inside a transformed MovingUI container keep viewport position', () => {
+    const { api, FakeElement } = loadApi();
+    const container = Object.assign(new FakeElement(), {
+        clientLeft: 2,
+        clientTop: 3,
+        scrollLeft: 11,
+        scrollTop: 13,
+        getBoundingClientRect: () => ({ left: 100, top: 200 }),
+    });
+    const panel = Object.assign(new FakeElement(), {
+        offsetParent: container,
+        style: {},
+    });
+
+    const position = api.getContainingBlockPosition(panel, 460, 590);
+    assert.equal(position.left, 369);
+    assert.equal(position.top, 400);
+    api.setPanelViewportPosition(panel, 460, 590);
+    assert.equal(panel.style.left, '369px');
+    assert.equal(panel.style.top, '400px');
+});
+
+test('fixed panels without a transformed containing block retain viewport pixels', () => {
+    const { api, FakeElement } = loadApi();
+    const panel = Object.assign(new FakeElement(), { offsetParent: null, style: {} });
+
+    api.setPanelViewportPosition(panel, 460, 590);
+
+    assert.equal(panel.style.left, '460px');
+    assert.equal(panel.style.top, '590px');
+});
