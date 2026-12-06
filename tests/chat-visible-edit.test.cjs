@@ -8,7 +8,7 @@ function loadApi() {
     const sandbox = vm.createContext({ console, structuredClone, window: {}, document: {} });
     const source = fs.readFileSync(path.join(__dirname, '../modules/chat-visible-edit.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { syncMessageSwipe, applyVisibleTextEdit, applyFormattingMarkup, getAddedFormattingRanges, getSourceBoundary, normalizeMappingText, removeEmptyHtmlBlocks, removeEmptyGfxBlocks, isEditTargetCurrent, setContext: value => { context = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { syncMessageSwipe, applyVisibleTextEdit, applyFormattingMarkup, getAddedFormattingRanges, getSourceBoundary, normalizeMappingText, removeEmptyHtmlBlocks, removeEmptyMarkdownFormatting, removeEmptyGfxBlocks, isEditTargetCurrent, setContext: value => { context = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -261,6 +261,23 @@ test('formatted deletion removes empty HTML/CSS wrappers', () => {
     assert.equal(
         api.removeEmptyHtmlBlocks('<div><span style="color: red"><!-- hidden --></span></div>Visible'),
         'Visible',
+    );
+    assert.equal(
+        api.removeEmptyHtmlBlocks('<div>&nbsp;\u200b<style>.card { color: red; }</style></div>'),
+        '',
+    );
+});
+
+test('formatted deletion removes empty Markdown delimiters before HTML cleanup', () => {
+    const api = loadApi();
+
+    assert.equal(
+        api.removeEmptyMarkdownFormatting('Before **&nbsp;** ~~\u200b~~ ` ` after'),
+        'Before    after',
+    );
+    assert.equal(
+        api.removeEmptyHtmlBlocks(`<span>${api.removeEmptyMarkdownFormatting('** **')}</span>`),
+        '',
     );
 });
 

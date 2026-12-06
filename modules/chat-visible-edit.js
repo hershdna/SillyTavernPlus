@@ -446,6 +446,36 @@ const VISIBLE_HTML_VOID_TAGS = new Set([
     'canvas', 'embed', 'iframe', 'img', 'object', 'video', 'audio', 'svg',
 ]);
 
+function isVisuallyEmptySourceText(text) {
+    return String(text ?? '')
+        .replace(/&(nbsp|#160|#x0*a0);/gi, ' ')
+        .replace(/[\u200b-\u200d\ufeff]/g, '')
+        .trim() === '';
+}
+
+function removeEmptyMarkdownFormatting(source) {
+    if (typeof source !== 'string') return source;
+    const empty = '(?:\\s|&nbsp;|&#160;|&#x0*a0;|[\\u200b-\\u200d\\ufeff])*';
+    const wrappers = [
+        new RegExp(`\\*\\*${empty}\\*\\*`, 'gi'),
+        new RegExp(`__${empty}__`, 'gi'),
+        new RegExp(`~~${empty}~~`, 'gi'),
+        new RegExp(`==${empty}==`, 'gi'),
+        new RegExp(`\\|\\|${empty}\\|\\|`, 'gi'),
+        new RegExp(`\`${empty}\``, 'gi'),
+        new RegExp(`(?<!\\*)\\*${empty}\\*(?!\\*)`, 'gi'),
+        new RegExp(`(?<!_)_${empty}_(?!_)`, 'gi'),
+    ];
+
+    let result = source;
+    let previous;
+    do {
+        previous = result;
+        for (const wrapper of wrappers) result = result.replace(wrapper, '');
+    } while (result !== previous);
+    return result;
+}
+
 /**
  * Remove paired HTML elements whose visible contents were completely deleted
  * during a formatted edit. Keep the original source spelling everywhere else
@@ -504,8 +534,9 @@ function removeEmptyHtmlBlocks(source) {
     for (const node of stack.slice(1)) node.end = null;
 
     const hasVisibleContent = (node) => {
-        if (node.type === 'text') return /\S/.test(node.value);
+        if (node.type === 'text') return !isVisuallyEmptySourceText(node.value);
         if (node.type !== 'element') return node.visible === true;
+        if (node.tagName === 'script' || node.tagName === 'style') return false;
         if (node.void) return VISIBLE_HTML_VOID_TAGS.has(node.tagName);
         return node.children.some(hasVisibleContent);
     };
@@ -1254,6 +1285,7 @@ async function confirmEdit() {
         text = applyVisibleTextEdit(edit, collectRenderedText(edit.messageText));
         edit.currentFormattedView = collectFormattedText(edit.messageText);
         text = applyAddedFormatting(edit, edit.currentFormattedView.text, text);
+        text = removeEmptyMarkdownFormatting(text);
         text = removeEmptyHtmlBlocks(text);
         if (edit.destructiveFormatting) text = removeEmptyGfxBlocks(text);
     } catch (error) {
