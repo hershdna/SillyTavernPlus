@@ -8,7 +8,7 @@ function loadApi() {
     const sandbox = vm.createContext({ console, structuredClone, window: {}, document: {} });
     const source = fs.readFileSync(path.join(__dirname, '../modules/chat-visible-edit.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { syncMessageSwipe, applyVisibleTextEdit, applyFormattingMarkup, getAddedFormattingRanges, getSourceBoundary, normalizeMappingText, removeEmptyHtmlBlocks, removeEmptyMarkdownFormatting, removeEmptyGfxBlocks, isEditTargetCurrent, setContext: value => { context = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { syncMessageSwipe, applyVisibleTextEdit, applyFormattingMarkup, getAddedFormattingRanges, getSourceBoundary, normalizeMappingText, removeEmptyHtmlBlocks, removeEmptyMarkdownFormatting, removeEmptyGfxBlocks, isEditTargetCurrent, getChat, setContext: value => { context = value; }, setLiveContext: value => { SillyTavern = { getContext: () => value }; } };', sandbox);
     return sandbox.api;
 }
 
@@ -59,6 +59,16 @@ test('formatted edits reject a changed message at the same chat index', () => {
         sourceKey: 'mes',
         originalSource: 'Original',
     }), false);
+});
+
+test('formatted edits target the current chat after a chat reload or branch jump', () => {
+    const api = loadApi();
+    const stale = { mes: 'stale' };
+    const live = { mes: 'live' };
+    api.setContext({ chat: [stale] });
+    api.setLiveContext({ chat: [live] });
+
+    assert.equal(api.getChat()[0], live);
 });
 
 test('new formatted marks are written as source markup without flattening other text', () => {

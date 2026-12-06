@@ -1372,6 +1372,26 @@ function findNodeByStructuralSlot(parentId, sourceIndex, swipeIndex, message) {
     return candidates.length === 1 ? candidates[0] : null;
 }
 
+function snapshotMessageForSwipe(message, swipeIndex, content) {
+    const snapshot = clone(message) ?? {};
+    snapshot.mes = content;
+    if (Array.isArray(snapshot.swipes) && snapshot.swipes.length > 0) {
+        snapshot.swipe_id = swipeIndex;
+    }
+    // `message.extra` represents whichever swipe happens to be visible at
+    // this instant. A tree node, however, must retain the display metadata
+    // for *its own* swipe. Without this, saving an edit then jumping to a
+    // sibling rebuilt that node with another swipe's old display/source state.
+    const swipeExtra = message?.swipe_info?.[swipeIndex]?.extra;
+    if (swipeExtra && typeof swipeExtra === 'object') {
+        snapshot.extra = {
+            ...(snapshot.extra && typeof snapshot.extra === 'object' ? snapshot.extra : {}),
+            ...clone(swipeExtra),
+        };
+    }
+    return snapshot;
+}
+
 function updateNodeFromMessage(node, message, sourceIndex, swipeIndex, content, variantCount) {
     node.key = getNodeKey(node.parentId, sourceIndex, swipeIndex, content);
     node.content = content;
@@ -1381,11 +1401,7 @@ function updateNodeFromMessage(node, message, sourceIndex, swipeIndex, content, 
     node.role = getNodeRole(message);
     node.name = String(message?.name ?? '');
     node.label = getNodeLabel(message, sourceIndex, swipeIndex, variantCount);
-    node.message = clone(message) ?? node.message;
-    node.message.mes = content;
-    if (Array.isArray(node.message.swipes) && node.message.swipes.length > 0) {
-        node.message.swipe_id = swipeIndex;
-    }
+    node.message = snapshotMessageForSwipe(message, swipeIndex, content);
     setMessageNodeId(message, swipeIndex, node.id);
 }
 
@@ -1418,9 +1434,7 @@ function ensureNode(parentId, message, sourceIndex, swipeIndex, content, variant
     }
     const nodeId = newId();
     setMessageNodeId(message, swipeIndex, nodeId);
-    const snapshot = clone(message) ?? {};
-    snapshot.mes = content;
-    if (Array.isArray(snapshot.swipes) && snapshot.swipes.length > 0) snapshot.swipe_id = swipeIndex;
+    const snapshot = snapshotMessageForSwipe(message, swipeIndex, content);
     const node = {
         id: nodeId,
         key,
@@ -2307,12 +2321,17 @@ async function handleBranchSwipe(button, scrollAnchor = null) {
     if (branchSwipeInProgress || isGenerationInProgress()) return;
     const node = graph?.nodes?.[button?.dataset?.nodeId];
     if (!node) return;
+    // Do not let the normal debounced edit sync race a user who confirms an
+    // edit and immediately swipes. The live chat is now authoritative.
+    syncGraph(true);
+    const currentNode = graph?.nodes?.[button?.dataset?.nodeId];
+    if (!currentNode) return;
     // The endpoint ordinarily uses SillyTavern's own controls. This handler
     // also supports the short-lived endpoint fallback rendered while native
     // controls are unavailable after a branch-generation redraw.
-    const siblings = getDepthSiblings(node);
+    const siblings = getDepthSiblings(currentNode);
     const direction = button.dataset.stplusBranchSwipe;
-    const action = getBranchSwipeAction(node, siblings, direction);
+    const action = getBranchSwipeAction(currentNode, siblings, direction);
 
     branchSwipeInProgress = true;
     const ownsScrollLock = beginNativeAutoScrollLock();
@@ -2320,7 +2339,7 @@ async function handleBranchSwipe(button, scrollAnchor = null) {
         if (action.type === 'jump' && action.node) {
             await navigateToSwipe(action.node, scrollAnchor);
         } else if (action.type === 'generate') {
-            await generateFromPreviousAssistant(node, scrollAnchor);
+            await generateFromPreviousAssistant(currentNode, scrollAnchor);
         }
     } finally {
         if (ownsScrollLock) endNativeAutoScrollLock();

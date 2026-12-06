@@ -147,6 +147,29 @@ test('a swipe shifted left after middle deletion retains its node ID', () => {
     assert.equal(message.swipe_info[1].extra.stplusBranchingNodeId, 'shifted');
 });
 
+test('each tree swipe snapshot retains its own edited display metadata', () => {
+    const api = loadApi();
+    const graph = { nodes: {}, activePath: [] };
+    api.setGraph(graph);
+    const message = {
+        mes: 'Edited source',
+        name: 'Bot',
+        swipes: ['Original source', 'Edited source'],
+        swipe_id: 1,
+        extra: { display_text: 'Edited visible text' },
+        swipe_info: [
+            { extra: { display_text: 'Original visible text' } },
+            { extra: { display_text: 'Edited visible text' } },
+        ],
+    };
+
+    const original = api.ensureNode(null, message, 1, 0, 'Original source', 2);
+    const edited = api.ensureNode(null, message, 1, 1, 'Edited source', 2);
+
+    assert.equal(original.message.extra.display_text, 'Original visible text');
+    assert.equal(edited.message.extra.display_text, 'Edited visible text');
+});
+
 test('editing a tree-backed assistant message does not create a native swipe', () => {
     const api = loadApi();
     api.setGraph({

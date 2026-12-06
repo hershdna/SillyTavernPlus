@@ -56,8 +56,21 @@ function nextEditMode() {
     return 'vanilla';
 }
 
+function getLiveContext() {
+    // SillyTavern replaces its chat array while loading a chat or navigating
+    // a branch. The extension context captured at initialization can then
+    // still point at the old array, which made edits look correct in the DOM
+    // until a swipe re-rendered from the real, unedited message.
+    try {
+        return globalThis.SillyTavern?.getContext?.() ?? context;
+    } catch {
+        return context;
+    }
+}
+
 function getChat() {
-    return Array.isArray(context?.chat) ? context.chat : [];
+    const liveContext = getLiveContext();
+    return Array.isArray(liveContext?.chat) ? liveContext.chat : [];
 }
 
 function getMessageId(messageElement) {
@@ -1228,10 +1241,12 @@ function syncMessageSwipe(message, text = message?.mes) {
 }
 
 async function emitMessageEvent(name, messageId) {
-    const eventName = context?.eventTypes?.[name];
-    if (!eventName || typeof context?.eventSource?.emit !== 'function') return;
+    const liveContext = getLiveContext();
+    const eventName = liveContext?.eventTypes?.[name] ?? context?.eventTypes?.[name];
+    const eventSource = liveContext?.eventSource ?? context?.eventSource;
+    if (!eventName || typeof eventSource?.emit !== 'function') return;
     try {
-        await context.eventSource.emit(eventName, messageId);
+        await eventSource.emit(eventName, messageId);
     } catch (error) {
         console.warn(`[SillyTavernPlus] Could not emit ${name} after visible message edit.`, error);
     }
@@ -1239,10 +1254,11 @@ async function emitMessageEvent(name, messageId) {
 
 async function saveChat() {
     try {
-        if (typeof context?.saveChat === 'function') await context.saveChat();
-        else if (typeof context?.saveChatConditional === 'function') await context.saveChatConditional();
-        else if (typeof context?.saveMetadata === 'function') await context.saveMetadata();
-        else if (typeof context?.saveChatDebounced === 'function') context.saveChatDebounced();
+        const liveContext = getLiveContext();
+        if (typeof liveContext?.saveChat === 'function') await liveContext.saveChat();
+        else if (typeof liveContext?.saveChatConditional === 'function') await liveContext.saveChatConditional();
+        else if (typeof liveContext?.saveMetadata === 'function') await liveContext.saveMetadata();
+        else if (typeof liveContext?.saveChatDebounced === 'function') liveContext.saveChatDebounced();
         else throw new Error('SillyTavern did not provide a chat save function.');
 
         // The native editor may still have a save in flight when this edit is
@@ -1250,7 +1266,7 @@ async function saveChat() {
         // but a later native event can update the active swipe metadata after
         // that wait. Queue one final debounced save so the serialized chat
         // reflects the post-event state as well.
-        context?.saveMetadataDebounced?.();
+        liveContext?.saveMetadataDebounced?.();
         return true;
     } catch (error) {
         console.warn('[SillyTavernPlus] Could not save visible message edit.', error);
@@ -1261,21 +1277,22 @@ async function saveChat() {
 
 function rerenderEditedMessage(edit, message) {
     if (!edit?.messageText?.isConnected) return;
+    const liveContext = getLiveContext();
 
     // Use SillyTavern's own renderer so Markdown entered during a formatted
     // edit (for example *emphasis*) is visible immediately, not only after a
     // chat reload. This also keeps the extension aligned with native message
     // rendering and display_text handling.
-    if (typeof context?.updateMessageBlock === 'function') {
-        context.updateMessageBlock(edit.messageId, message);
+    if (typeof liveContext?.updateMessageBlock === 'function') {
+        liveContext.updateMessageBlock(edit.messageId, message);
         return;
     }
 
     // Older SillyTavern builds may expose the formatter without the block
     // helper. Keep those builds functional without flattening the source.
-    if (typeof context?.messageFormatting === 'function') {
+    if (typeof liveContext?.messageFormatting === 'function') {
         const text = message?.extra?.display_text ?? message?.mes ?? '';
-        edit.messageText.innerHTML = context.messageFormatting(
+        edit.messageText.innerHTML = liveContext.messageFormatting(
             text,
             message?.name,
             message?.is_system,
@@ -1324,8 +1341,9 @@ async function confirmEdit() {
     }
     // Match SillyTavern's native editor. This tells swipe synchronization and
     // the chat saver that even a greeting-only chat has been modified.
-    if (context?.chatMetadata && typeof context.chatMetadata === 'object') {
-        context.chatMetadata.tainted = true;
+    const liveContext = getLiveContext();
+    if (liveContext?.chatMetadata && typeof liveContext.chatMetadata === 'object') {
+        liveContext.chatMetadata.tainted = true;
     }
     if (!await saveChat()) return;
     activeEdit = null;
