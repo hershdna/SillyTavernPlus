@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldRecoverStoppedGeneration, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldRecoverStoppedGeneration, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -137,6 +137,25 @@ test('a swipe shifted left after middle deletion retains its node ID', () => {
     assert.equal(graph.nodes.shifted.swipeIndex, 1);
     assert.equal(Object.keys(graph.nodes).length, 3);
     assert.equal(message.swipe_info[1].extra.stplusBranchingNodeId, 'shifted');
+});
+
+test('editing a tree-backed assistant message does not create a native swipe', () => {
+    const api = loadApi();
+    api.setGraph({
+        nodes: {
+            existing: node('existing', 'parent', 2, 'Original reply'),
+        },
+        activePath: ['existing'],
+    });
+    const message = {
+        mes: 'Edited reply',
+        name: 'Bot',
+        extra: { stplusBranchingNodeId: 'existing' },
+    };
+
+    assert.equal(api.mergeGeneratedSiblingIntoSwipe(message, 'parent', 2), false);
+    assert.equal(message.mes, 'Edited reply');
+    assert.equal(message.swipes, undefined);
 });
 
 test('previous-message swipe navigation follows depth sibling rules', () => {

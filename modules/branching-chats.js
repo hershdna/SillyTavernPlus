@@ -1443,6 +1443,11 @@ function mergeGeneratedSiblingIntoSwipe(message, parentId, sourceIndex) {
     // Alternate greetings are already native swipes on the first message.
     // They must not be mistaken for generated same-parent replies.
     if (parentId === null && sourceIndex === 0) return false;
+    // An existing tree node is the same message being reconciled after an
+    // edit, not a newly-generated linear sibling. Its content can legitimately
+    // differ from the graph snapshot, so folding it into the prior snapshot
+    // would manufacture a native swipe on every edit confirmation.
+    if (getMessageNodeId(message, getActiveSwipeIndex(message))) return false;
     // When a user jumps back to a parent and generates a fresh assistant
     // reply, SillyTavern creates a new linear message. If the same parent
     // already has assistant replies in this graph, fold the fresh reply into
