@@ -1,7 +1,7 @@
 import { FAVORITES_CHANGED_EVENT, stplusGalleryConsumeResumeRequest, stplusGalleryFavoriteGalleryKey, stplusGalleryFavoriteIdentity, stplusGalleryGetFavoriteSet, stplusGalleryGetResumeSession, stplusGallerySaveResumeSession, stplusGallerySettings, stplusGallerySaveSettings, stplusGalleryToggleFavorite, isGalleryEnabled } from './settings.js';
 import { isVideoSource, MEDIA_DISPLAYED_EVENT, transitionTo } from './transitions.js';
 import { getCachedExternalGalleryPaths, omitFailedExternalMedia } from './gallery-controls.js';
-import { applySavedMovingUiState, saveMovingUiPosition } from '../movingui-drag.js';
+import { applySavedMovingUiState, saveMovingUiPosition, setPanelViewportPosition } from '../movingui-drag.js';
 
 const GALLERY_FILE_TYPES = ['bmp', 'gif', 'jfif', 'jpeg', 'jpg', 'png', 'webp', 'mov', 'mp4', 'webm'];
 const MEDIA_LOAD_TIMEOUT_MS = 10000;
@@ -21,6 +21,7 @@ export function wireViewer(root) {
     ['keyboard navigation', wireKeyboardNav],
     ['default viewer position', applyDefaultRect],
     ['MovingUI position', applySavedMovingUiState],
+    ['window position stability', wireWindowPositionStability],
     ['window repositioning', wireWindowDrag],
     ['fullscreen state', wireFullscreenStateSync],
   ];
@@ -56,6 +57,57 @@ export function wireViewer(root) {
     revealViewer();
   }
   delete root.dataset.stplusGalleryWiring;
+}
+
+// Replacing one slide with another happens asynchronously: the next media
+// layer is inserted before it is decoded, then the old layer is removed after
+// it becomes visible.  Some browsers relayout the fixed MovingUI child during
+// that interval after it has been resized.  Keep the *window* anchored; image
+// fitting and zooming remain free to update inside the window.
+function wireWindowPositionStability(root) {
+  if (root.dataset.stplusGalleryPositionStabilityWired === '1') return;
+  root.dataset.stplusGalleryPositionStabilityWired = '1';
+
+  let anchor = null;
+  const captureAnchor = () => {
+    if (!root.isConnected) return;
+    const rect = root.getBoundingClientRect();
+    anchor = { left: rect.left, top: rect.top };
+  };
+  const restoreAnchor = () => {
+    if (!anchor || !root.isConnected) return;
+    restoreViewportAnchor(root, anchor);
+    anchor = null;
+  };
+  const queueRestore = () => requestAnimationFrame(() => requestAnimationFrame(restoreAnchor));
+
+  const observer = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      if (!(mutation.target instanceof HTMLElement)
+        || !mutation.target.classList.contains('stplus-gallery-layer-wrap')) continue;
+      if (Array.from(mutation.addedNodes).some((node) => node instanceof HTMLImageElement || node instanceof HTMLVideoElement)) {
+        captureAnchor();
+        return;
+      }
+    }
+  });
+  observer.observe(root, { childList: true, subtree: true });
+  root.addEventListener(MEDIA_DISPLAYED_EVENT, queueRestore);
+  // Capture after any manual resize or drag, once the dedicated MovingUI
+  // handler has written the final rectangle.
+  root.addEventListener('pointerup', () => requestAnimationFrame(captureAnchor), true);
+  requestAnimationFrame(captureAnchor);
+}
+
+export function restoreViewportAnchor(panel, anchor) {
+  if (!(panel instanceof HTMLElement) || !anchor) return false;
+  const left = Number(anchor.left);
+  const top = Number(anchor.top);
+  if (!Number.isFinite(left) || !Number.isFinite(top)) return false;
+  const rect = panel.getBoundingClientRect();
+  if (Math.abs(rect.left - left) < 0.5 && Math.abs(rect.top - top) < 0.5) return false;
+  setPanelViewportPosition(panel, left, top);
+  return true;
 }
 
 function injectLeftControls(root, pcBar) {
