@@ -123,6 +123,46 @@ test('formatted edits replace selections spanning separate markup sections', () 
     );
 });
 
+test('formatted edits insert newlines into the mapped source text', () => {
+    const api = loadApi();
+    const edit = {
+        originalSource: 'BeforeAfter',
+        sourceMap: {
+            renderedText: 'BeforeAfter',
+            complete: true,
+            segments: [{
+                renderedStart: 0,
+                renderedEnd: 11,
+                sourceStart: 0,
+                sourceEnd: 11,
+                sourceOffsets: Array.from({ length: 12 }, (_, index) => index),
+            }],
+        },
+    };
+
+    assert.equal(api.applyVisibleTextEdit(edit, 'Before\nAfter'), 'Before\nAfter');
+});
+
+test('formatted edits remove mapped newlines without merging unrelated source', () => {
+    const api = loadApi();
+    const edit = {
+        originalSource: '<p>Before\nAfter</p>',
+        sourceMap: {
+            renderedText: 'Before\nAfter',
+            complete: true,
+            segments: [{
+                renderedStart: 0,
+                renderedEnd: 12,
+                sourceStart: 3,
+                sourceEnd: 15,
+                sourceOffsets: Array.from({ length: 13 }, (_, index) => index + 3),
+            }],
+        },
+    };
+
+    assert.equal(api.applyVisibleTextEdit(edit, 'BeforeAfter'), '<p>BeforeAfter</p>');
+});
+
 test('formatted edits still save mapped text when another rendered node has no source match', () => {
     const api = loadApi();
     const edit = {

@@ -92,8 +92,53 @@ function getEditableTextNodes(root) {
     return nodes;
 }
 
+const EDITABLE_BLOCK_TAGS = new Set([
+    'address', 'article', 'aside', 'blockquote', 'div', 'dl', 'fieldset',
+    'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5',
+    'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section',
+    'table', 'ul',
+]);
+
+function isHiddenEditableNode(node, root) {
+    const parent = node?.parentElement;
+    if (!parent || parent.closest('script, style')) return true;
+    for (let element = parent; element && element !== root; element = element.parentElement) {
+        const styles = getComputedStyle(element);
+        if (styles.display === 'none' || styles.visibility === 'hidden') return true;
+    }
+    return false;
+}
+
+function getEditableRenderedParts(root) {
+    const parts = [];
+    const appendBreak = () => {
+        if (!parts.length || parts.at(-1).text.endsWith('\n')) return;
+        parts.push({ text: '\n', node: null, isBreak: true });
+    };
+    const visit = (node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            if (!isHiddenEditableNode(node, root) && node.nodeValue) {
+                parts.push({ text: node.nodeValue, node, isBreak: false });
+            }
+            return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE || isHiddenEditableNode(node, root)) return;
+
+        const tagName = node.tagName.toLowerCase();
+        if (tagName === 'br') {
+            appendBreak();
+            return;
+        }
+        if (tagName === 'script' || tagName === 'style') return;
+        if (node !== root && EDITABLE_BLOCK_TAGS.has(tagName)) appendBreak();
+        node.childNodes.forEach(visit);
+    };
+    root.childNodes.forEach(visit);
+    return parts;
+}
+
 function collectRenderedText(root) {
-    return getEditableTextNodes(root).map((node) => node.nodeValue).join('');
+    return getEditableRenderedParts(root).map((part) => part.text).join('');
 }
 
 function maskSourceMarkup(source) {
@@ -204,12 +249,12 @@ function normalizeMappingText(text) {
 function buildRenderedSourceMap(source, root) {
     const sourceView = normalizeMappingText(maskSourceMarkup(source));
     const segments = [];
-    const nodes = getEditableTextNodes(root);
+    const parts = getEditableRenderedParts(root);
     let renderedOffset = 0;
     let sourceCursor = 0;
 
-    for (const node of nodes) {
-        const text = node.nodeValue;
+    for (const part of parts) {
+        const text = part.text;
         const renderedText = normalizeMappingText(text);
         const normalizedStart = sourceView.text.indexOf(renderedText.text, sourceCursor);
         const mapped = normalizedStart !== -1;
@@ -227,14 +272,32 @@ function buildRenderedSourceMap(source, root) {
             sourceStart,
             sourceEnd,
             sourceOffsets,
+            isBreak: part.isBreak,
         };
         segments.push(segment);
         renderedOffset += text.length;
         if (mapped) sourceCursor = normalizedStart + renderedText.text.length;
     }
 
+    // A formatter can render a source separator such as `</p><p>` or `<br>`
+    // as a visual line break. If it did not correspond to a literal newline,
+    // map that break to the source gap between its neighbouring text nodes so
+    // deleting it merges the lines cleanly instead of making the edit fail.
+    for (let index = 0; index < segments.length; index++) {
+        const segment = segments[index];
+        if (!segment.isBreak || segment.sourceStart !== null) continue;
+        const previous = segments.slice(0, index).reverse().find((candidate) => candidate.sourceEnd !== null);
+        const next = segments.slice(index + 1).find((candidate) => candidate.sourceStart !== null);
+        if (!previous || !next || previous.sourceEnd > next.sourceStart) continue;
+        const separator = source.slice(previous.sourceEnd, next.sourceStart);
+        if (!separator || /[^\s<>/A-Za-z\d="'`.:;#_-]/.test(separator)) continue;
+        segment.sourceStart = previous.sourceEnd;
+        segment.sourceEnd = next.sourceStart;
+        segment.sourceOffsets = [segment.sourceStart, segment.sourceEnd];
+    }
+
     return {
-        renderedText: nodes.map((node) => node.nodeValue).join(''),
+        renderedText: parts.map((part) => part.text).join(''),
         segments,
         complete: segments.every((segment) => segment.sourceStart !== null),
     };
@@ -535,12 +598,12 @@ function getFormattingMarks(element) {
 }
 
 function collectFormattedText(root) {
-    const nodes = getEditableTextNodes(root);
+    const parts = getEditableRenderedParts(root);
     const text = [];
     const marks = [];
-    for (const node of nodes) {
-        const nodeText = node.nodeValue ?? '';
-        const nodeMarks = getFormattingMarks(node);
+    for (const part of parts) {
+        const nodeText = part.text;
+        const nodeMarks = part.node ? getFormattingMarks(part.node) : new Set();
         // Keep one mark entry per UTF-16 code unit. The source mapper and
         // string slicing APIs use UTF-16 offsets, while `for...of` would
         // collapse emoji and other astral characters into one entry.
@@ -760,10 +823,19 @@ function bindEditorGuards(edit) {
         insertPlainText(editor, pastedText);
     };
     const onDrop = (event) => event.preventDefault();
+    const onBeforeInput = (event) => {
+        if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return;
+        // Keep Enter as a real text newline rather than allowing the browser
+        // to create engine-specific DIV/BR markup inside the formatted view.
+        // That makes source mapping and formatting overlays use one stable
+        // representation across browsers.
+        event.preventDefault();
+        insertPlainText(editor, '\n');
+    };
     // Leave native beforeinput/keyboard formatting enabled. The formatted
     // editor records newly-created marks and maps them back to the original
     // message source when the edit is confirmed.
-    [['paste', onPaste], ['drop', onDrop]].forEach(([eventName, handler]) => {
+    [['paste', onPaste], ['drop', onDrop], ['beforeinput', onBeforeInput]].forEach(([eventName, handler]) => {
         editor.addEventListener(eventName, handler);
         editorListeners.push([eventName, handler]);
     });
