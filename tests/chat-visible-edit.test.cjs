@@ -202,7 +202,7 @@ test('formatted edits save details body text across an unmapped disclosure separ
     );
 });
 
-test('formatted edits still reject a change to rendered-only text', () => {
+test('formatted edits replace renderer-only text between mapped source anchors', () => {
     const api = loadApi();
     const edit = {
         originalSource: '<p>Before</p><p>After</p>',
@@ -217,7 +217,7 @@ test('formatted edits still reject a change to rendered-only text', () => {
         },
     };
 
-    assert.throws(() => api.applyVisibleTextEdit(edit, 'BeforeAfter'), /Could not map the edited rendered text/);
+    assert.equal(api.applyVisibleTextEdit(edit, 'BeforeAfter'), '<p>BeforeAfter</p>');
 });
 
 test('HTML entities stay aligned with their visible text during mapping', () => {

@@ -357,6 +357,21 @@ function hunkTouchesUnmappedRenderedText(sourceMap, hunk) {
     });
 }
 
+function getUnmappedSourceEnvelope(sourceMap, hunk) {
+    // When a formatter adds or transforms a rendered section, the text may
+    // not have an individual source segment. A deletion/replacement still has
+    // an exact source interval if it sits between two mapped neighbours.
+    // Preserve all source outside those anchors and replace only that gap.
+    if (hunk.renderedStart === hunk.renderedEnd) return null;
+    const previous = sourceMap.segments
+        .filter((segment) => segment.sourceEnd !== null && segment.renderedEnd <= hunk.renderedStart)
+        .at(-1);
+    const next = sourceMap.segments
+        .find((segment) => segment.sourceStart !== null && segment.renderedStart >= hunk.renderedEnd);
+    if (!previous || !next || previous.sourceEnd > next.sourceStart) return null;
+    return { start: previous.sourceEnd, end: next.sourceStart };
+}
+
 function escapeInsertedText(text) {
     return text
         .replaceAll('&', '&amp;')
@@ -395,13 +410,9 @@ function applyVisibleTextEdit(edit, currentRenderedText) {
                 ? segment.sourceOffsets[Math.min(hunk.renderedEnd, segment.renderedEnd) - segment.renderedStart]
                 : segment.sourceStart + Math.min(hunk.renderedEnd, segment.renderedEnd) - segment.renderedStart,
         }));
-    // Native formatters can add rendered-only separators, notably around a
-    // disclosure's summary/body. Do not reject a body edit merely because its
-    // hunk also crosses that separator: the mapped source range still tells
-    // us exactly what to replace. Only reject a change made exclusively to
-    // renderer-only text, where there is no safe source location at all.
-    if (hunkTouchesUnmappedRenderedText(edit.sourceMap, hunk) && !ranges.length) {
-        throw new Error('Could not map the edited rendered text back to its source.');
+    if (!ranges.length && hunkTouchesUnmappedRenderedText(edit.sourceMap, hunk)) {
+        const envelope = getUnmappedSourceEnvelope(edit.sourceMap, hunk);
+        if (envelope) ranges.push(envelope);
     }
     const insertedText = getInsertedSourceText(edit, hunk.insertedText);
 
