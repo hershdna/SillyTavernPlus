@@ -383,16 +383,10 @@ function applyVisibleTextEdit(edit, currentRenderedText) {
     if (currentRenderedText === edit.sourceMap.renderedText) return edit.originalSource;
 
     const hunk = getVisibleTextHunk(edit.sourceMap.renderedText, currentRenderedText);
-    // Native formatters can add rendered-only nodes (for example an inline
-    // UI decoration) which deliberately have no matching source substring.
-    // That must not make otherwise independent, source-backed text edits
-    // fail. Preserve the strict protection only when the user's delta
-    // actually touches one of those unmappable nodes.
-    if (hunkTouchesUnmappedRenderedText(edit.sourceMap, hunk)) {
-        throw new Error('Could not map the edited rendered text back to its source.');
-    }
     const ranges = edit.sourceMap.segments
-        .filter((segment) => segment.renderedStart < hunk.renderedEnd && segment.renderedEnd > hunk.renderedStart)
+        .filter((segment) => segment.sourceStart !== null
+            && segment.renderedStart < hunk.renderedEnd
+            && segment.renderedEnd > hunk.renderedStart)
         .map((segment) => ({
             start: segment.sourceOffsets
                 ? segment.sourceOffsets[Math.max(hunk.renderedStart, segment.renderedStart) - segment.renderedStart]
@@ -401,6 +395,14 @@ function applyVisibleTextEdit(edit, currentRenderedText) {
                 ? segment.sourceOffsets[Math.min(hunk.renderedEnd, segment.renderedEnd) - segment.renderedStart]
                 : segment.sourceStart + Math.min(hunk.renderedEnd, segment.renderedEnd) - segment.renderedStart,
         }));
+    // Native formatters can add rendered-only separators, notably around a
+    // disclosure's summary/body. Do not reject a body edit merely because its
+    // hunk also crosses that separator: the mapped source range still tells
+    // us exactly what to replace. Only reject a change made exclusively to
+    // renderer-only text, where there is no safe source location at all.
+    if (hunkTouchesUnmappedRenderedText(edit.sourceMap, hunk) && !ranges.length) {
+        throw new Error('Could not map the edited rendered text back to its source.');
+    }
     const insertedText = getInsertedSourceText(edit, hunk.insertedText);
 
     if (!ranges.length) {

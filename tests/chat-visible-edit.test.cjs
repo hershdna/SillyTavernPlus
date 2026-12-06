@@ -181,6 +181,27 @@ test('formatted edits still save mapped text when another rendered node has no s
     assert.equal(api.applyVisibleTextEdit(edit, 'Before•Later'), '<p>Before</p><p>Later</p>');
 });
 
+test('formatted edits save details body text across an unmapped disclosure separator', () => {
+    const api = loadApi();
+    const edit = {
+        originalSource: '<details><summary>Title</summary><div>Body</div></details>',
+        sourceMap: {
+            renderedText: 'Title\nBody',
+            complete: false,
+            segments: [
+                { renderedStart: 0, renderedEnd: 5, sourceStart: 18, sourceEnd: 23, sourceOffsets: [18, 19, 20, 21, 22, 23] },
+                { renderedStart: 5, renderedEnd: 6, sourceStart: null, sourceEnd: null, sourceOffsets: null },
+                { renderedStart: 6, renderedEnd: 10, sourceStart: 38, sourceEnd: 42, sourceOffsets: [38, 39, 40, 41, 42] },
+            ],
+        },
+    };
+
+    assert.equal(
+        api.applyVisibleTextEdit(edit, 'Title\nEdited'),
+        '<details><summary>Title</summary><div>Edited</div></details>',
+    );
+});
+
 test('formatted edits still reject a change to rendered-only text', () => {
     const api = loadApi();
     const edit = {
