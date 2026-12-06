@@ -2233,15 +2233,16 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
     const parent = graph?.nodes?.[node.parentId];
     if (!parent) return;
     const anchor = scrollAnchor ?? captureChatScrollAnchor(node.sourceIndex);
-    // Jumping to the parent truncates the visible continuation. The normal
-    // generator then appends a fresh assistant reply, which syncGraph folds
-    // into the existing same-parent depth group as a native-compatible swipe.
+    // Jumping to the parent truncates the visible continuation. Use native
+    // regenerate mode to append the replacement reply. Unlike normal mode,
+    // it neither reads nor clears #send_textarea, so a draft cannot become an
+    // unintended user message merely because the user requested a swipe.
     // Do not restore before the new response starts streaming. SillyTavern's
     // generation redraw otherwise wins once, then the final restore wins
     // again, producing the visible jump-to-bottom/jump-back oscillation.
     await jumpToSelected(parent.id, { openLongestBranch: false, scrollToNodeId: parent.id });
     try {
-        await getLiveContext().generate('normal');
+        await generateBranchReply(getLiveContext());
     } finally {
         // GENERATION_ENDED is the normal cleanup path, but Generate() can
         // resolve early on older/API-specific paths without emitting it.
@@ -2254,6 +2255,11 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
         // the gap between the API promise settling and the anchor restore.
         await scheduleChatScrollRestore(anchor, node.sourceIndex);
     }
+}
+
+export async function generateBranchReply(liveContext) {
+    if (typeof liveContext?.generate !== 'function') return;
+    await liveContext.generate('regenerate');
 }
 
 async function handleBranchSwipe(button, scrollAnchor = null) {

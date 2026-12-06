@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldRecoverStoppedGeneration, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldRecoverStoppedGeneration, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -196,6 +196,13 @@ test('a failed API connection cannot strand branch generation state', () => {
     assert.equal(api.canStartBranchGeneration({ onlineStatus: 'no_connection' }), false);
     assert.equal(api.canStartBranchGeneration({ onlineStatus: 'connected' }), true);
     assert.equal(api.canStartBranchGeneration({}), true);
+});
+
+test('branch swipe generation uses regenerate mode and never consumes the compose draft', async () => {
+    const api = loadApi();
+    const calls = [];
+    await api.generateBranchReply({ generate: async type => calls.push(type) });
+    assert.deepEqual(calls, ['regenerate']);
 });
 
 test('a stopped generation is recovered only after its stop control is gone', () => {
