@@ -1,4 +1,5 @@
 const BOTTOM_TOLERANCE = 5;
+const USER_SCROLL_INTENT_MS = 1000;
 
 let context = null;
 let followStream = false;
@@ -7,6 +8,7 @@ let observer = null;
 let scrollFrame = 0;
 let sendStartedAtBottom = false;
 let programmaticScrollFrame = 0;
+let userScrollIntentUntil = 0;
 
 function getLiveContext() {
     try {
@@ -80,6 +82,23 @@ function startFollowingStream() {
     if (followStream) followChatLayout();
 }
 
+function noteUserScrollIntent() {
+    // Scroll events do not identify their origin. In particular, browsers can
+    // deliver one after a layout shift or a delayed native bottom scroll. Only
+    // allow a real user scroll gesture to opt out of stream following.
+    userScrollIntentUntil = Date.now() + USER_SCROLL_INTENT_MS;
+}
+
+function hasUserScrollIntent() {
+    return Date.now() <= userScrollIntentUntil;
+}
+
+function handleChatScroll() {
+    if (followStream && !programmaticScrollFrame && hasUserScrollIntent() && !isAtBottom()) {
+        followStream = false;
+    }
+}
+
 function bindEvents() {
     if (listenersBound) return;
     const liveContext = getLiveContext();
@@ -106,11 +125,10 @@ function bindEvents() {
     on('MESSAGE_UPDATED', followChatLayout);
 
     const chat = getChatElement();
-    chat?.addEventListener('scroll', () => {
-        // A programmatic bottom scroll preserves following; a genuine user
-        // scroll away from bottom immediately opts out for this stream.
-        if (followStream && !programmaticScrollFrame && !isAtBottom()) followStream = false;
-    }, { passive: true });
+    chat?.addEventListener('scroll', handleChatScroll, { passive: true });
+    chat?.addEventListener('wheel', noteUserScrollIntent, { passive: true });
+    chat?.addEventListener('touchstart', noteUserScrollIntent, { passive: true });
+    chat?.addEventListener('pointerdown', noteUserScrollIntent, { passive: true });
     // Capture before SillyTavern's send handlers mutate #chat. Keyboard
     // coverage handles Enter-to-send; pointer coverage handles the button.
     document.addEventListener('pointerdown', rememberBottomBeforeSend, true);

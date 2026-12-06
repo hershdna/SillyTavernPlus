@@ -25,7 +25,7 @@ function loadApi() {
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/streaming-scroll.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
+    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, noteUserScrollIntent, handleChatScroll, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
     return { api: sandbox.api, chat };
 }
 
@@ -72,4 +72,41 @@ test('a send begun at bottom keeps following after its new layout is inserted', 
 
     assert.equal(api.getFollowStream(), true);
     assert.equal(scrolls, 1);
+});
+
+test('a token-free multi-paragraph stream follows every layout update', () => {
+    const { api, chat } = loadApi();
+    api.setContext({
+        scrollChatToBottom: () => {
+            chat.scrollTop = chat.scrollHeight - chat.clientHeight;
+        },
+    });
+    chat.clientHeight = 400;
+    chat.scrollHeight = 1000;
+    chat.scrollTop = 600;
+    api.setFollowStream(true);
+
+    // Each paragraph expands the streaming message. Simulate the late scroll
+    // event that used to be mistaken for manual scrolling before the pending
+    // follow callback got the chat back to the bottom.
+    for (const scrollHeight of [1350, 1760, 2210]) {
+        chat.scrollHeight = scrollHeight;
+        api.handleChatScroll();
+        api.followChatLayout();
+        assert.equal(api.getFollowStream(), true);
+        assert.equal(chat.scrollTop, scrollHeight - chat.clientHeight);
+    }
+});
+
+test('a real user scroll gesture still opts out of stream following', () => {
+    const { api, chat } = loadApi();
+    chat.scrollHeight = 1600;
+    chat.clientHeight = 400;
+    chat.scrollTop = 800;
+    api.setFollowStream(true);
+
+    api.noteUserScrollIntent();
+    api.handleChatScroll();
+
+    assert.equal(api.getFollowStream(), false);
 });
