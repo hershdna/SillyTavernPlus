@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldRecoverStoppedGeneration, shouldRestoreSendControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, shouldRecoverStoppedGeneration, shouldRestoreSendControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -32,6 +32,14 @@ test('temporary native auto-scroll lock restores and persists the prior preferen
 
     assert.equal(power.auto_scroll_chat_to_bottom, true);
     assert.equal(saved, 1);
+});
+
+test('branch swipe lock remains active while a generation continues streaming', () => {
+    const api = loadApi();
+
+    assert.equal(api.shouldDeferBranchScrollUnlock('generate', true), true);
+    assert.equal(api.shouldDeferBranchScrollUnlock('generate', false), false);
+    assert.equal(api.shouldDeferBranchScrollUnlock('jump', true), false);
 });
 
 test('Send restores only after native generation controls settle', () => {

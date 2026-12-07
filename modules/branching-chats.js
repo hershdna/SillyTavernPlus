@@ -62,6 +62,8 @@ let nativeSwipeReconcileTimer = null;
 let scrollRestoreSequence = 0;
 let nativeAutoScrollLock = null;
 let nativeSwipeScrollLockHeld = false;
+let deferredBranchScrollLocks = 0;
+let pendingBranchGenerationScrollAnchor = null;
 let graphHydration = null;
 let stoppedGenerationRecoveryTimer = null;
 let sendControlRecoveryTimers = [];
@@ -357,6 +359,20 @@ function releaseNativeSwipeScrollLock() {
     if (!nativeSwipeScrollLockHeld) return;
     nativeSwipeScrollLockHeld = false;
     endNativeAutoScrollLock();
+}
+
+function shouldDeferBranchScrollUnlock(actionType, generating = isGenerationInProgress()) {
+    // `context.generate()` may settle before the transport's final streaming
+    // updates. Releasing here re-enables SillyTavern's scrollChatToBottom()
+    // during those updates, which is why only branch swipes jumped to bottom.
+    return actionType === 'generate' && generating;
+}
+
+function releaseDeferredBranchScrollLocks() {
+    while (deferredBranchScrollLocks > 0) {
+        deferredBranchScrollLocks -= 1;
+        endNativeAutoScrollLock();
+    }
 }
 
 function canStartBranchGeneration(liveContext = getLiveContext()) {
@@ -2265,6 +2281,7 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
     }
     const anchor = scrollAnchor ?? captureChatScrollAnchor(node.sourceIndex);
     const followNewStream = anchor?.wasAtBottom === true;
+    pendingBranchGenerationScrollAnchor = anchor;
 
     // An alternate greeting is already a native swipe slot. Let
     // SillyTavern's own swipe implementation create the next slot so its
@@ -2344,7 +2361,13 @@ async function handleBranchSwipe(button, scrollAnchor = null) {
             await generateFromPreviousAssistant(currentNode, scrollAnchor);
         }
     } finally {
-        if (ownsScrollLock) endNativeAutoScrollLock();
+        if (ownsScrollLock) {
+            if (shouldDeferBranchScrollUnlock(action.type)) {
+                deferredBranchScrollLocks += 1;
+            } else {
+                endNativeAutoScrollLock();
+            }
+        }
         branchSwipeInProgress = false;
         refreshMessageSwipeControls();
     }
@@ -2732,6 +2755,16 @@ function bindEvents() {
         scheduleSendControlRecovery();
         scheduleSync(0);
         refreshMessageSwipeControls();
+        if (deferredBranchScrollLocks > 0) {
+            const anchor = pendingBranchGenerationScrollAnchor;
+            pendingBranchGenerationScrollAnchor = null;
+            // Keep the core setting disabled through the terminal render, then
+            // restore the exact clicked swipe control before handing normal
+            // auto-scroll ownership back to SillyTavern.
+            scheduleChatScrollRestore(anchor, anchor?.sourceIndex ?? null, null, {
+                onComplete: releaseDeferredBranchScrollLocks,
+            });
+        }
         scheduleSettledSwipeControlRefresh();
     };
     const onSafeChatMutation = () => {
