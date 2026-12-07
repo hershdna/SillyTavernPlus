@@ -126,6 +126,21 @@ function noteUserScrollIntent() {
     userScrollIntentUntil = Date.now() + USER_SCROLL_INTENT_MS;
 }
 
+function stopFollowingForUserScroll() {
+    // A wheel/touch gesture or scrollbar press is unambiguously a request to
+    // take control of the viewport.  Merely remembering the gesture was not
+    // sufficient: a direct follower frame may already be queued and could run
+    // after the gesture, including immediately after GENERATION_ENDED.  Cancel
+    // it synchronously so neither this module nor completion can steal the
+    // viewport back from the user.
+    noteUserScrollIntent();
+    followStream = false;
+    if (scrollFrame) {
+        window.cancelAnimationFrame(scrollFrame);
+        scrollFrame = 0;
+    }
+}
+
 function hasUserScrollIntent() {
     return Date.now() <= userScrollIntentUntil;
 }
@@ -141,12 +156,12 @@ function isScrollbarPointer(event, chat = getChatElement()) {
 function beginScrollbarDrag(event) {
     if (!isScrollbarPointer(event)) return;
     scrollbarPointerId = event.pointerId ?? null;
-    noteUserScrollIntent();
+    stopFollowingForUserScroll();
 }
 
 function continueScrollbarDrag(event) {
     if (scrollbarPointerId === null || event?.pointerId !== scrollbarPointerId) return;
-    noteUserScrollIntent();
+    stopFollowingForUserScroll();
 }
 
 function endScrollbarDrag(event) {
@@ -192,8 +207,8 @@ function bindEvents() {
 
     const chat = getChatElement();
     chat?.addEventListener('scroll', handleChatScroll, { passive: true });
-    chat?.addEventListener('wheel', noteUserScrollIntent, { passive: true });
-    chat?.addEventListener('touchmove', noteUserScrollIntent, { passive: true });
+    chat?.addEventListener('wheel', stopFollowingForUserScroll, { passive: true });
+    chat?.addEventListener('touchmove', stopFollowingForUserScroll, { passive: true });
     chat?.addEventListener('pointerdown', beginScrollbarDrag, { passive: true });
     chat?.addEventListener('pointermove', continueScrollbarDrag, { passive: true });
     chat?.addEventListener('pointerup', endScrollbarDrag, { passive: true });

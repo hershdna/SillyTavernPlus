@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-function loadApi() {
+function loadApi({ deferFrames = false } = {}) {
     class FakeElement {
         constructor() {
             this.listeners = new Map();
@@ -17,6 +17,7 @@ function loadApi() {
         }
     }
     const chat = new FakeElement();
+    const frames = [];
     const sandbox = vm.createContext({
         console,
         Element: FakeElement,
@@ -26,17 +27,25 @@ function loadApi() {
             addEventListener: () => {},
         },
         window: {
-            cancelAnimationFrame: () => {},
+            cancelAnimationFrame: id => {
+                const index = frames.findIndex(frame => frame.id === id);
+                if (index >= 0) frames.splice(index, 1);
+            },
             requestAnimationFrame: (callback) => {
-                callback();
-                return 1;
+                const id = frames.length + 1;
+                if (deferFrames) {
+                    frames.push({ id, callback });
+                } else {
+                    callback();
+                }
+                return id;
             },
         },
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/streaming-scroll.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, followOutgoingMessage, requestStreamFollowing, noteUserScrollIntent, handleChatScroll, finishFollowingStream, isScrollbarPointer, bindEvents, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
-    return { api: sandbox.api, chat };
+    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, followOutgoingMessage, requestStreamFollowing, noteUserScrollIntent, stopFollowingForUserScroll, handleChatScroll, finishFollowingStream, isScrollbarPointer, bindEvents, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
+    return { api: sandbox.api, chat, frames };
 }
 
 test('stream following accepts the native five-pixel bottom tolerance', () => {
@@ -139,6 +148,21 @@ test('generation completion never forces a final bottom scroll', () => {
 
     assert.equal(api.getFollowStream(), false);
     assert.equal(chat.scrollTop, 700);
+});
+
+test('manual scrolling cancels a queued stream-follow frame immediately', () => {
+    const { api, chat, frames } = loadApi({ deferFrames: true });
+    chat.scrollHeight = 1600;
+    chat.clientHeight = 400;
+    chat.scrollTop = 1200;
+    api.setFollowStream(true);
+    api.followChatLayout();
+    assert.equal(frames.length, 1);
+
+    api.stopFollowingForUserScroll();
+    assert.equal(api.getFollowStream(), false);
+    assert.equal(frames.length, 0);
+    assert.equal(chat.scrollTop, 1200);
 });
 
 test('a token-free multi-paragraph stream follows every layout update', () => {
