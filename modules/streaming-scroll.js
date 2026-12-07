@@ -9,6 +9,7 @@ let scrollFrame = 0;
 let sendStartedAtBottom = false;
 let programmaticScrollUntil = 0;
 let userScrollIntentUntil = 0;
+let scrollbarPointerId = null;
 
 function getLiveContext() {
     try {
@@ -129,10 +130,42 @@ function hasUserScrollIntent() {
     return Date.now() <= userScrollIntentUntil;
 }
 
+function isScrollbarPointer(event, chat = getChatElement()) {
+    if (!chat || event?.button !== 0) return false;
+    const rect = chat.getBoundingClientRect?.();
+    if (!rect || !Number.isFinite(event.clientX)) return false;
+    const scrollbarWidth = Math.max(12, (chat.offsetWidth || rect.width) - (chat.clientWidth || 0));
+    return event.clientX >= rect.right - scrollbarWidth;
+}
+
+function beginScrollbarDrag(event) {
+    if (!isScrollbarPointer(event)) return;
+    scrollbarPointerId = event.pointerId ?? null;
+    noteUserScrollIntent();
+}
+
+function continueScrollbarDrag(event) {
+    if (scrollbarPointerId === null || event?.pointerId !== scrollbarPointerId) return;
+    noteUserScrollIntent();
+}
+
+function endScrollbarDrag(event) {
+    if (scrollbarPointerId !== null && event?.pointerId === scrollbarPointerId) {
+        scrollbarPointerId = null;
+    }
+}
+
 function handleChatScroll() {
     if (followStream && Date.now() > programmaticScrollUntil && hasUserScrollIntent() && !isAtBottom()) {
         followStream = false;
     }
+}
+
+function finishFollowingStream() {
+    // The last stream layout mutation has already been handled by the
+    // observer. Never force a final scroll here: if the user moved away from
+    // the bottom, completion must leave their viewport exactly where it is.
+    followStream = false;
 }
 
 function bindEvents() {
@@ -147,12 +180,8 @@ function bindEvents() {
         eventSources.forEach((source) => eventNames.forEach((eventName) => source.on(eventName, handler)));
     };
     on('GENERATION_STARTED', startFollowingStream);
-    const finish = () => {
-        if (followStream) followChatLayout(true);
-        followStream = false;
-    };
-    on('GENERATION_ENDED', finish);
-    on('GENERATION_STOPPED', finish);
+    on('GENERATION_ENDED', finishFollowingStream);
+    on('GENERATION_STOPPED', finishFollowingStream);
     // These events make the initial user-message insertion explicit. The
     // observer below also covers APIs that render without emitting one of them.
     on('MESSAGE_SENT', followOutgoingMessage);
@@ -165,6 +194,10 @@ function bindEvents() {
     chat?.addEventListener('scroll', handleChatScroll, { passive: true });
     chat?.addEventListener('wheel', noteUserScrollIntent, { passive: true });
     chat?.addEventListener('touchmove', noteUserScrollIntent, { passive: true });
+    chat?.addEventListener('pointerdown', beginScrollbarDrag, { passive: true });
+    chat?.addEventListener('pointermove', continueScrollbarDrag, { passive: true });
+    chat?.addEventListener('pointerup', endScrollbarDrag, { passive: true });
+    chat?.addEventListener('pointercancel', endScrollbarDrag, { passive: true });
     // Capture before SillyTavern's send handlers mutate #chat. Keyboard
     // coverage handles Enter-to-send; pointer coverage handles the button.
     document.addEventListener('pointerdown', rememberBottomBeforeSend, true);

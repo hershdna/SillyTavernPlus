@@ -35,7 +35,7 @@ function loadApi() {
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/streaming-scroll.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, followOutgoingMessage, requestStreamFollowing, noteUserScrollIntent, handleChatScroll, bindEvents, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
+    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, followOutgoingMessage, requestStreamFollowing, noteUserScrollIntent, handleChatScroll, finishFollowingStream, isScrollbarPointer, bindEvents, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
     return { api: sandbox.api, chat };
 }
 
@@ -113,15 +113,32 @@ test('branch generation explicitly starts stream following after a branch jump',
     assert.equal(chat.scrollTop, 1400);
 });
 
-test('swipe-button clicks are not registered as manual scroll intent', () => {
+test('only scrollbar interactions are registered as manual scroll intent', () => {
     const { api, chat } = loadApi();
+    chat.offsetWidth = 500;
+    chat.clientWidth = 484;
+    chat.getBoundingClientRect = () => ({ right: 500, width: 500 });
     api.bindEvents();
 
-    // Clicking a control inside #chat must not opt out of following. A wheel
-    // or touch move still does, because those are actual scroll gestures.
-    assert.equal(chat.listeners.has('pointerdown'), false);
+    assert.equal(api.isScrollbarPointer({ button: 0, clientX: 499 }), true);
+    assert.equal(api.isScrollbarPointer({ button: 0, clientX: 460 }), false);
+    // Swipe buttons are ordinary clicks; only the scrollbar track is tracked.
+    assert.equal(chat.listeners.has('pointerdown'), true);
     assert.equal(chat.listeners.has('wheel'), true);
     assert.equal(chat.listeners.has('touchmove'), true);
+});
+
+test('generation completion never forces a final bottom scroll', () => {
+    const { api, chat } = loadApi();
+    chat.scrollHeight = 1600;
+    chat.clientHeight = 400;
+    chat.scrollTop = 700;
+    api.setFollowStream(true);
+
+    api.finishFollowingStream();
+
+    assert.equal(api.getFollowStream(), false);
+    assert.equal(chat.scrollTop, 700);
 });
 
 test('a token-free multi-paragraph stream follows every layout update', () => {
