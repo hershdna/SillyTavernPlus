@@ -1718,6 +1718,7 @@ function captureChatScrollAnchor(sourceIndex, anchorElement = null) {
     return {
         sourceIndex,
         relativeTop: targetRect.top - chatRect.top,
+        wasAtBottom: Math.abs(chatElement.scrollHeight - chatElement.clientHeight - chatElement.scrollTop) <= 5,
         anchorType,
         direction,
         documentScroll: { x: window.scrollX, y: window.scrollY },
@@ -2249,9 +2250,9 @@ function refreshMessageSwipeControls() {
 let branchSwipeInProgress = false;
 let pendingNativeSwipeScrollAnchor = null;
 
-function requestBranchGenerationStreamFollow() {
+function requestBranchGenerationStreamFollow(follow) {
     window.dispatchEvent(new CustomEvent('stplus:stream-follow-request', {
-        detail: { force: true, reason: 'branch-swipe-generation' },
+        detail: { follow: follow === true, reason: 'branch-swipe-generation' },
     }));
 }
 
@@ -2262,6 +2263,8 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
         window.toastr?.warning?.('Connect an API before generating a new swipe.');
         return;
     }
+    const anchor = scrollAnchor ?? captureChatScrollAnchor(node.sourceIndex);
+    const followNewStream = anchor?.wasAtBottom === true;
 
     // An alternate greeting is already a native swipe slot. Let
     // SillyTavern's own swipe implementation create the next slot so its
@@ -2271,13 +2274,13 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
         // anchor until MESSAGE_SWIPED reconciliation so generation cannot
         // pull the view back to the bottom after an early restore.
         await jumpToSelected(node.id, { openLongestBranch: false, scrollToNodeId: node.id });
-        pendingNativeSwipeScrollAnchor = scrollAnchor;
+        pendingNativeSwipeScrollAnchor = anchor;
         if (!nativeSwipeScrollLockHeld) {
             nativeSwipeScrollLockHeld = beginNativeAutoScrollLock();
         }
         const currentChat = getChat();
         if (currentChat.length > 0) {
-            requestBranchGenerationStreamFollow();
+            requestBranchGenerationStreamFollow(followNewStream);
             await getLiveContext().swipe.right(null, { forceMesId: currentChat.length - 1 });
         }
         return;
@@ -2285,7 +2288,6 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
 
     const parent = graph?.nodes?.[node.parentId];
     if (!parent) return;
-    const anchor = scrollAnchor ?? captureChatScrollAnchor(node.sourceIndex);
     // Jumping to the parent truncates the visible continuation. Use native
     // regenerate mode to append the replacement reply. Unlike normal mode,
     // it neither reads nor clears #send_textarea, so a draft cannot become an
@@ -2295,7 +2297,7 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
     // again, producing the visible jump-to-bottom/jump-back oscillation.
     await jumpToSelected(parent.id, { openLongestBranch: false, scrollToNodeId: parent.id });
     try {
-        requestBranchGenerationStreamFollow();
+        requestBranchGenerationStreamFollow(followNewStream);
         await generateBranchReply(getLiveContext());
     } finally {
         // GENERATION_ENDED is the normal cleanup path, but Generate() can

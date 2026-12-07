@@ -10,6 +10,7 @@ let sendStartedAtBottom = false;
 let programmaticScrollUntil = 0;
 let userScrollIntentUntil = 0;
 let scrollbarPointerId = null;
+let streamFollowSuppressed = false;
 
 function getLiveContext() {
     try {
@@ -79,6 +80,7 @@ function rememberBottomBeforeSend(event) {
     // or a regenerated swipe. The same baseline works for Send, regenerate,
     // and prior-message swipe generation.
     if (isSendButton || isChatGenerationControl || isPlainEnter) {
+        streamFollowSuppressed = false;
         sendStartedAtBottom = isAtBottom();
     }
 }
@@ -91,6 +93,10 @@ function startFollowingStream() {
     // A branch swipe can explicitly opt into following before SillyTavern
     // emits GENERATION_STARTED. Preserve that request instead of replacing it
     // with the temporarily non-bottom position left by the branch jump.
+    if (streamFollowSuppressed) {
+        sendStartedAtBottom = false;
+        return;
+    }
     followStream = followStream || sendStartedAtBottom || isAtBottom();
     sendStartedAtBottom = false;
     if (followStream) followChatLayout();
@@ -110,7 +116,17 @@ function requestStreamFollowing(event) {
     // replaces the visible continuation, then asks SillyTavern to regenerate.
     // Treat that operation as an explicit request to follow the new stream so
     // the first generated content cannot start below the viewport.
-    if (!event?.detail?.force && !isAtBottom()) return;
+    // A branch jump can make the truncated chat *look* bottom-aligned even
+    // when the user initiated the swipe from the middle of the old branch.
+    // Honor the pre-jump state carried by branching-chats instead of using
+    // that misleading post-jump geometry.
+    if (event?.detail?.follow !== true) {
+        streamFollowSuppressed = true;
+        followStream = false;
+        sendStartedAtBottom = false;
+        return;
+    }
+    streamFollowSuppressed = false;
     followStream = true;
     sendStartedAtBottom = false;
     followChatLayout(true);
@@ -181,6 +197,7 @@ function finishFollowingStream() {
     // observer. Never force a final scroll here: if the user moved away from
     // the bottom, completion must leave their viewport exactly where it is.
     followStream = false;
+    streamFollowSuppressed = false;
 }
 
 function bindEvents() {

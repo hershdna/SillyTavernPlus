@@ -109,17 +109,23 @@ test('Enter starts following at outgoing-message render before generation starts
     assert.equal(chat.scrollTop, 1350);
 });
 
-test('branch generation explicitly starts stream following after a branch jump', () => {
+test('branch generation follows only when the pre-swipe viewport was at bottom', () => {
     const { api, chat } = loadApi();
     chat.scrollHeight = 1400;
     chat.clientHeight = 400;
     chat.scrollTop = 250;
 
-    api.requestStreamFollowing({ detail: { force: true } });
+    api.requestStreamFollowing({ detail: { follow: true } });
     api.startFollowingStream();
 
     assert.equal(api.getFollowStream(), true);
     assert.equal(chat.scrollTop, 1400);
+
+    chat.scrollTop = 250;
+    api.requestStreamFollowing({ detail: { follow: false } });
+    api.startFollowingStream();
+    assert.equal(api.getFollowStream(), false);
+    assert.equal(chat.scrollTop, 250);
 });
 
 test('only scrollbar interactions are registered as manual scroll intent', () => {
