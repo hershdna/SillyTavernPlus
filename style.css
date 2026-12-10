@@ -1101,8 +1101,8 @@ body[data-generating="true"] .stplus-branch-swipe-controls {
 
 .stplus-chat-history-summary {
     /* Keep the textarea's native vertical resize grip authoritative instead
-       of letting flex-grow immediately overwrite its manual height. */
-    flex: 0 1 auto;
+       of letting Flexbox immediately shrink a manually enlarged height. */
+    flex: 0 0 auto;
     height: 180px;
     min-height: 140px;
     width: 100%;
