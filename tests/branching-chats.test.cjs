@@ -418,9 +418,15 @@ test('sidecar compaction stores each swipe set once and removes message snapshot
     const compact = api.compactGraph(graph);
     assert.equal(compact.nodes.a.message, undefined);
     assert.equal(compact.nodes.b.message, undefined);
-    assert.equal(Object.keys(compact.messageRecords).length, 1);
-    assert.deepEqual(compact.messageRecords['root|0|assistant'].swipes, swipes);
-    assert.deepEqual(compact.messageRecords['root|0|assistant'].swipeInfo, swipeInfo);
+    assert.equal(Object.keys(compact.turnRecords).length, 1);
+    assert.deepEqual(
+        compact.turnRecords['turn:root|0|assistant'].variants.map((variant) => variant.text),
+        swipes,
+    );
+    assert.deepEqual(
+        compact.turnRecords['turn:root|0|assistant'].variants.map((variant) => variant.swipeInfo),
+        swipeInfo,
+    );
 
     api.hydrateGraph(compact);
     assert.deepEqual(compact.nodes.a.message.swipes, swipes);
