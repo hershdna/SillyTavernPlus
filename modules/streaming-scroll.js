@@ -11,6 +11,7 @@ let programmaticScrollUntil = 0;
 let userScrollIntentUntil = 0;
 let scrollbarPointerId = null;
 let streamFollowSuppressed = false;
+let stoppedGenerationRecoveryTimer = 0;
 
 function getLiveContext() {
     try {
@@ -200,6 +201,30 @@ function finishFollowingStream() {
     streamFollowSuppressed = false;
 }
 
+function needsStoppedGenerationUiRecovery(generating, stopVisible) {
+    // A real active request owns a visible Stop control. If Stop has already
+    // disappeared but the native generating latch remains set after an abort,
+    // the request has no UI path left to clear itself.
+    return generating === true && stopVisible === false;
+}
+
+function scheduleStoppedGenerationUiRecovery() {
+    window.clearTimeout(stoppedGenerationRecoveryTimer);
+    stoppedGenerationRecoveryTimer = window.setTimeout(async () => {
+        const body = document.body;
+        const stop = document.getElementById('mes_stop');
+        const stopVisible = stop instanceof HTMLElement
+            && window.getComputedStyle?.(stop).display !== 'none';
+        if (!needsStoppedGenerationUiRecovery(body?.dataset?.generating === 'true', stopVisible)) return;
+        // This is intentionally a terminal-state repair, never a generation
+        // control. It only runs after ST itself emitted GENERATION_STOPPED and
+        // hid Stop, which is the native impossible state that strands Enter
+        // and Send after an aborted request.
+        const core = await import('/script.js');
+        core.activateSendButtons?.();
+    }, 350);
+}
+
 function bindEvents() {
     if (listenersBound) return;
     const liveContext = getLiveContext();
@@ -213,7 +238,10 @@ function bindEvents() {
     };
     on('GENERATION_STARTED', startFollowingStream);
     on('GENERATION_ENDED', finishFollowingStream);
-    on('GENERATION_STOPPED', finishFollowingStream);
+    on('GENERATION_STOPPED', () => {
+        finishFollowingStream();
+        scheduleStoppedGenerationUiRecovery();
+    });
     // These events make the initial user-message insertion explicit. The
     // observer below also covers APIs that render without emitting one of them.
     on('MESSAGE_SENT', followOutgoingMessage);

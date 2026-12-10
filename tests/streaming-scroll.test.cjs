@@ -44,9 +44,17 @@ function loadApi({ deferFrames = false } = {}) {
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/streaming-scroll.js'), 'utf8')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, followOutgoingMessage, requestStreamFollowing, noteUserScrollIntent, stopFollowingForUserScroll, handleChatScroll, finishFollowingStream, isScrollbarPointer, bindEvents, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
+    vm.runInContext(source + '\nthis.api = { isAtBottom, followChatLayout, rememberBottomBeforeSend, startFollowingStream, followOutgoingMessage, requestStreamFollowing, noteUserScrollIntent, stopFollowingForUserScroll, handleChatScroll, finishFollowingStream, needsStoppedGenerationUiRecovery, isScrollbarPointer, bindEvents, setContext: value => { context = value; }, setFollowStream: value => { followStream = value; }, getFollowStream: () => followStream };', sandbox);
     return { api: sandbox.api, chat, frames };
 }
+
+test('only an orphaned stopped-generation latch qualifies for Send recovery', () => {
+    const { api } = loadApi();
+
+    assert.equal(api.needsStoppedGenerationUiRecovery(true, false), true);
+    assert.equal(api.needsStoppedGenerationUiRecovery(true, true), false);
+    assert.equal(api.needsStoppedGenerationUiRecovery(false, false), false);
+});
 
 test('stream following accepts the native five-pixel bottom tolerance', () => {
     const { api, chat } = loadApi();
