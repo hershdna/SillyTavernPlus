@@ -2161,6 +2161,16 @@ function refreshLiveSwipeNode(messageIndex) {
     return true;
 }
 
+function refreshLiveChatNodes() {
+    // A stored-branch jump rebuilds the entire selected path, not only the
+    // message whose arrow was clicked. Mirror every currently visible path
+    // node from the live chat first so an edit to the immediately preceding
+    // (or any earlier) message cannot be replaced by an old node snapshot.
+    getChat().forEach((message, messageIndex) => {
+        if (message) refreshLiveSwipeNode(messageIndex);
+    });
+}
+
 function createBranchSwipeButton(direction, node, enabled, title) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -2464,7 +2474,7 @@ function handleNativeSwipeClick(event) {
         // UI is authoritative at this point, so do not let that old fence
         // preserve a stale tree snapshot.
         if (!isGenerationInProgress()) generationActive = false;
-        refreshLiveSwipeNode(sourceIndex);
+        refreshLiveChatNodes();
         syncGraph(true);
     }
     const storedSwipe = Number.isInteger(sourceIndex)
