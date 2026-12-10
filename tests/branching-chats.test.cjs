@@ -5,18 +5,20 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 function loadApi() {
+    class FakeElement {}
     const sandbox = vm.createContext({
         console,
         structuredClone,
         setTimeout,
         clearTimeout,
+        HTMLElement: FakeElement,
         window: { setTimeout, clearTimeout },
-        document: {},
+        document: { getElementById: () => null },
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, reconcileLiveActiveSwipeContent, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, reconcileLiveActiveSwipeContent, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, canInteractWithSwipeControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; }, setNativeGenerationUiSettling: value => { nativeGenerationUiSettling = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -45,6 +47,14 @@ test('branch swipe lock remains active while a generation continues streaming', 
 test('branching leaves native Send and Stop ownership to SillyTavern', () => {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8');
     assert.doesNotMatch(source, /activateSendButtons/);
+});
+
+test('swipe interaction stays blocked while native Send is settling after generation', () => {
+    const api = loadApi();
+    assert.equal(api.canInteractWithSwipeControls(), true);
+
+    api.setNativeGenerationUiSettling(true);
+    assert.equal(api.canInteractWithSwipeControls(), false);
 });
 
 test('an out-of-range native swipe index is normalized to its visible variant', () => {

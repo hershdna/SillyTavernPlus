@@ -24,6 +24,7 @@ let syncTimer = null;
 let persistTimer = null;
 let listenersBound = false;
 let generationActive = false;
+let nativeGenerationUiSettling = false;
 let newChatPending = false;
 let reloadChatPending = false;
 let pendingSelectionNodeId = null;
@@ -212,14 +213,41 @@ function isGenerationInProgress() {
     return document.body?.dataset.generating === 'true';
 }
 
+function isVisibleControl(control) {
+    if (!(control instanceof HTMLElement)) return false;
+    const style = window.getComputedStyle(control);
+    return style.display !== 'none'
+        && style.visibility !== 'hidden'
+        && style.pointerEvents !== 'none'
+        && Number(style.opacity || 1) > 0
+        && control.getClientRects().length > 0;
+}
+
+function isNativeGenerationUiReady() {
+    if (!nativeGenerationUiSettling) return true;
+    // A disconnected API hides Send by design; stored branch navigation must
+    // remain usable in that state because it never starts a request.
+    if (getLiveContext()?.onlineStatus === 'no_connection') {
+        nativeGenerationUiSettling = false;
+        return true;
+    }
+    if (!isVisibleControl(document.getElementById?.('send_but'))) return false;
+    nativeGenerationUiSettling = false;
+    return true;
+}
+
+function canInteractWithSwipeControls() {
+    return !isGenerationInProgress() && isNativeGenerationUiReady();
+}
+
 function scheduleSettledSwipeControlRefresh() {
     // Several SillyTavern/API paths emit GENERATION_ENDED before the final
     // chat-message container is committed. A one-shot refresh can therefore
     // inspect the truncated branch and never add controls to the new endpoint.
     // Reconcile through the short, bounded DOM-settlement window instead.
     settledSwipeControlRefreshTimers.forEach((timer) => window.clearTimeout(timer));
-    settledSwipeControlRefreshTimers = [0, SYNC_DELAY, 240, 600].map((delay) => window.setTimeout(() => {
-        if (!isGenerationInProgress()) syncGraph(true);
+    settledSwipeControlRefreshTimers = [0, SYNC_DELAY, 240, 600, 1200].map((delay) => window.setTimeout(() => {
+        if (canInteractWithSwipeControls()) syncGraph(true);
     }, delay));
 }
 
@@ -2408,6 +2436,13 @@ function refreshMessageSwipeControls() {
         chatElement.querySelectorAll('.stplus-branch-swipe-controls').forEach((controls) => controls.remove());
         return;
     }
+    // Native SillyTavern reports GENERATION_STOPPED before it has restored
+    // the Send UI. Do not make a new swipe actionable in that handoff gap:
+    // invoking regenerate there can leave core's send latch stranded.
+    if (!canInteractWithSwipeControls()) {
+        chatElement.querySelectorAll('.stplus-branch-swipe-controls').forEach((controls) => controls.remove());
+        return;
+    }
 
     const messageElements = [...chatElement.querySelectorAll(':scope > .mes[mesid]')];
     const liveMessageIds = new Set();
@@ -2560,7 +2595,7 @@ export async function generateBranchReply(liveContext) {
 }
 
 async function handleBranchSwipe(button, scrollAnchor = null) {
-    if (branchSwipeInProgress || isGenerationInProgress()) return;
+    if (branchSwipeInProgress || !canInteractWithSwipeControls()) return;
     const node = graph?.nodes?.[button?.dataset?.nodeId];
     if (!node) return;
     // Do not let the normal debounced edit sync race a user who confirms an
@@ -2661,6 +2696,15 @@ function handleNativeSwipeClick(event) {
         || event.target.closest('.stplus-branch-swipe-button')) return;
     const swipeControl = event.target.closest('#chat .swipe_left, #chat .swipe_right');
     if (!swipeControl) return;
+    // Native endpoint arrows can paint before the Send control comes back.
+    // Stop this early click at capture phase so it cannot open a second
+    // regeneration while core still owns the previous stopped request.
+    if (!canInteractWithSwipeControls()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        scheduleSettledSwipeControlRefresh();
+        return;
+    }
     const sourceIndex = Number(swipeControl.closest('.mes[mesid]')?.getAttribute('mesid'));
     const direction = swipeControl.matches('.swipe_left') ? 'left' : 'right';
     // SillyTavern updates the live message and its native swipe array when an
@@ -2981,6 +3025,7 @@ function bindEvents() {
     };
     const onGenerationStarted = () => {
         generationActive = true;
+        nativeGenerationUiSettling = true;
         window.clearTimeout(syncTimer);
         refreshMessageSwipeControls();
     };
