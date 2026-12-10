@@ -7,7 +7,6 @@ const SCHEMA_VERSION = 5;
 const SIDECAR_SCHEMA_VERSION = 1;
 const SYNC_DELAY = 80;
 const SWIPE_SYNC_DELAY = 500;
-const STOPPED_GENERATION_RECOVERY_DELAY = 750;
 const NATIVE_AUTO_SCROLL_SETTING = 'auto_scroll_chat_to_bottom';
 const PERSIST_DELAY = 350;
 const CHAT_STATE_POLL_INTERVAL = 100;
@@ -65,8 +64,6 @@ let nativeSwipeScrollLockHeld = false;
 let deferredBranchScrollLocks = 0;
 let pendingBranchGenerationScrollAnchor = null;
 let graphHydration = null;
-let stoppedGenerationRecoveryTimer = null;
-let sendControlRecoveryTimers = [];
 const objectIdentityTokens = new WeakMap();
 let nextObjectIdentityToken = 1;
 
@@ -213,58 +210,6 @@ function isGenerationInProgress() {
     // API or another extension omits GENERATION_ENDED. Do not let that stale
     // fence disable a visible branch control after the core state is clear.
     return document.body?.dataset.generating === 'true';
-}
-
-function shouldRecoverStoppedGeneration(generating, stopVisible) {
-    // `stopGeneration()` hides its own stop control before the aborted request
-    // necessarily reaches Generate()'s finally/error cleanup. Only recover the
-    // native send state when that terminal UI is already gone but the generation
-    // flag remains stranded.
-    return generating === true && stopVisible === false;
-}
-
-function shouldRestoreSendControls(generating, stopVisible) {
-    // Never reactivate Send while a real generation is still live. Once both
-    // native terminal signals agree that it ended, activateSendButtons also
-    // clears SillyTavern's lingering is_send_press guard.
-    return generating === false && stopVisible === false;
-}
-
-function restoreSendControlsIfSettled() {
-    const stop = document.getElementById('mes_stop');
-    const stopVisible = Boolean(stop && getComputedStyle(stop).display !== 'none');
-    if (!shouldRestoreSendControls(isGenerationInProgress(), stopVisible)) return false;
-    getLiveContext()?.activateSendButtons?.();
-    return true;
-}
-
-function scheduleSendControlRecovery() {
-    sendControlRecoveryTimers.forEach((timer) => window.clearTimeout(timer));
-    // API backends can redraw the terminal message after GENERATION_ENDED.
-    // Recheck through that bounded settlement window instead of leaving Send
-    // hidden when the native terminal UI is restored out of order.
-    sendControlRecoveryTimers = [0, 180, 600].map((delay) => window.setTimeout(() => {
-        restoreSendControlsIfSettled();
-    }, delay));
-}
-
-function scheduleStoppedGenerationRecovery() {
-    window.clearTimeout(stoppedGenerationRecoveryTimer);
-    stoppedGenerationRecoveryTimer = window.setTimeout(() => {
-        stoppedGenerationRecoveryTimer = null;
-        const stop = document.getElementById('mes_stop');
-        const stopVisible = Boolean(stop && getComputedStyle(stop).display !== 'none');
-        const generating = document.body?.dataset.generating === 'true';
-        if (!shouldRecoverStoppedGeneration(generating, stopVisible)) return;
-
-        // This runs only after a user cancellation and only after native UI has
-        // remained stuck past the bounded grace period. Calling the official
-        // context method clears both the visual state and is_send_press, which
-        // restores click and Enter sending together.
-        getLiveContext()?.activateSendButtons?.();
-        scheduleSendControlRecovery();
-        scheduleSettledSwipeControlRefresh();
-    }, STOPPED_GENERATION_RECOVERY_DELAY);
 }
 
 function scheduleSettledSwipeControlRefresh() {
@@ -2492,7 +2437,6 @@ async function generateFromPreviousAssistant(node, scrollAnchor = null) {
         // The promise has settled here, so do not leave the branch controls
         // permanently disabled.
         generationActive = false;
-        scheduleSendControlRecovery();
         scheduleSettledSwipeControlRefresh();
         // The outer branch-swipe lock must cover the restore as well as the
         // generation. Otherwise the core can re-enable bottom scrolling in
@@ -2572,7 +2516,6 @@ function reconcileNativeSwipe() {
     // module's advisory fence once SillyTavern's own generation state is
     // settled, then rebuild from the authoritative chat/swipe_id objects.
     generationActive = false;
-    scheduleSendControlRecovery();
     syncGraph(true);
     const currentNodeId = getCurrentNodeId();
     const currentNode = graph?.nodes?.[currentNodeId];
@@ -2928,15 +2871,12 @@ function bindEvents() {
         syncTimer = window.setTimeout(() => syncGraph(true), delay);
     };
     const onGenerationStarted = () => {
-        window.clearTimeout(stoppedGenerationRecoveryTimer);
-        stoppedGenerationRecoveryTimer = null;
         generationActive = true;
         window.clearTimeout(syncTimer);
         refreshMessageSwipeControls();
     };
     const onGenerationEnded = () => {
         generationActive = false;
-        scheduleSendControlRecovery();
         scheduleSync(0);
         refreshMessageSwipeControls();
         if (deferredBranchScrollLocks > 0) {
@@ -3209,13 +3149,10 @@ function bindEvents() {
     };
     on('GENERATION_STARTED', onGenerationStarted);
     on('GENERATION_ENDED', onGenerationEnded);
-    // Stopping a stream is a terminal generation lifecycle event too. Core
-    // emits GENERATION_STOPPED when the user presses Stop, and some API or
-    // extension paths do not follow it with GENERATION_ENDED. Without this
-    // reset, the branch controls stay blocked until a full page reload.
+    // Stopping a stream is a terminal event for ST+ tree synchronization.
+    // Native SillyTavern remains the sole owner of its Send/Stop controls.
     on('GENERATION_STOPPED', () => {
         onGenerationEnded();
-        scheduleStoppedGenerationRecovery();
     });
     on('CHAT_CHANGED', onChatChanged);
     on('CHAT_CREATED', onChatCreated);
@@ -3283,5 +3220,4 @@ export {
     compactGraph,
     hydrateGraph,
     getSidecarName,
-    shouldRecoverStoppedGeneration,
 };

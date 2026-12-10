@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, shouldRecoverStoppedGeneration, shouldRestoreSendControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -42,12 +42,9 @@ test('branch swipe lock remains active while a generation continues streaming', 
     assert.equal(api.shouldDeferBranchScrollUnlock('jump', true), false);
 });
 
-test('Send restores only after native generation controls settle', () => {
-    const api = loadApi();
-
-    assert.equal(api.shouldRestoreSendControls(false, false), true);
-    assert.equal(api.shouldRestoreSendControls(true, false), false);
-    assert.equal(api.shouldRestoreSendControls(false, true), false);
+test('branching leaves native Send and Stop ownership to SillyTavern', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8');
+    assert.doesNotMatch(source, /activateSendButtons/);
 });
 
 function node(id, parentId, sourceIndex, content, role = 'assistant', swipeIndex = 0) {
@@ -367,14 +364,6 @@ test('branch swipe generation uses regenerate mode and never consumes the compos
     const calls = [];
     await api.generateBranchReply({ generate: async type => calls.push(type) });
     assert.deepEqual(calls, ['regenerate']);
-});
-
-test('a stopped generation is recovered only after its stop control is gone', () => {
-    const api = loadApi();
-
-    assert.equal(api.shouldRecoverStoppedGeneration(true, false), true);
-    assert.equal(api.shouldRecoverStoppedGeneration(true, true), false);
-    assert.equal(api.shouldRecoverStoppedGeneration(false, false), false);
 });
 
 test('metadata-backed empty native swipes remain navigable without reviving placeholders', () => {
