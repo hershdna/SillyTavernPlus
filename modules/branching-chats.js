@@ -2149,6 +2149,18 @@ function getStoredNativeSwipeAction(messageIndex, direction) {
     return action.type === 'jump' && action.node ? { node, action } : null;
 }
 
+function refreshLiveSwipeNode(messageIndex) {
+    const message = getChat()[messageIndex];
+    if (!message || !graph?.nodes) return false;
+    const node = getActiveChatNode(messageIndex, message);
+    if (!node) return false;
+    const variants = getVariantContents(message);
+    const swipeIndex = Math.min(getActiveSwipeIndex(message), Math.max(variants.length - 1, 0));
+    const content = String(variants[swipeIndex] ?? message.mes ?? '');
+    updateNodeFromMessage(node, message, messageIndex, swipeIndex, content, variants.length);
+    return true;
+}
+
 function createBranchSwipeButton(direction, node, enabled, title) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -2446,7 +2458,15 @@ function handleNativeSwipeClick(event) {
     // edits, but a user can swipe before that debounce runs. Refresh it at
     // the interception boundary so a stored-branch jump is built from the
     // edited live message, rather than from the stale node snapshot.
-    if (Number.isInteger(sourceIndex)) syncGraph(true);
+    if (Number.isInteger(sourceIndex)) {
+        // A stopped/failed request can leave the module's advisory fence set
+        // after SillyTavern has already restored its native arrows. The live
+        // UI is authoritative at this point, so do not let that old fence
+        // preserve a stale tree snapshot.
+        if (!isGenerationInProgress()) generationActive = false;
+        refreshLiveSwipeNode(sourceIndex);
+        syncGraph(true);
+    }
     const storedSwipe = Number.isInteger(sourceIndex)
         ? getStoredNativeSwipeAction(sourceIndex, direction)
         : null;

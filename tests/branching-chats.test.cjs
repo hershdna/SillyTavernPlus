@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, shouldRecoverStoppedGeneration, shouldRestoreSendControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, refreshLiveSwipeNode, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, shouldRecoverStoppedGeneration, shouldRestoreSendControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -204,6 +204,29 @@ test('refreshing an existing swipe node replaces its stale source snapshot after
     assert.equal(graph.nodes.edited.content, 'Edited reply');
     assert.equal(graph.nodes.edited.message.mes, 'Edited reply');
     assert.equal(graph.nodes.edited.message.swipes[0], 'Edited reply');
+});
+
+test('native swipe navigation refreshes the current node directly from an edited live message', () => {
+    const api = loadApi();
+    const graph = {
+        nodes: {
+            edited: node('edited', 'parent', 0, 'Original reply', 'assistant', 0),
+        },
+        activePath: ['edited'],
+    };
+    const message = {
+        mes: 'Live edited reply',
+        name: 'Bot',
+        swipes: ['Live edited reply', 'Other reply'],
+        swipe_id: 0,
+        swipe_info: [{ extra: { stplusBranchingNodeId: 'edited' } }, { extra: {} }],
+    };
+    api.setGraph(graph);
+    api.setContext({ chat: [message] });
+
+    assert.equal(api.refreshLiveSwipeNode(0), true);
+    assert.equal(graph.nodes.edited.content, 'Live edited reply');
+    assert.equal(graph.nodes.edited.message.mes, 'Live edited reply');
 });
 
 test('editing a tree-backed assistant message does not create a native swipe', () => {
