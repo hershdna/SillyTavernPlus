@@ -1049,9 +1049,32 @@ function isVanillaEditOpen(messageElement, messageText) {
         || messageText.querySelector('textarea, input, [contenteditable="true"]') instanceof HTMLElement;
 }
 
+function discardOtherVanillaEdits(nextMessageElement = null) {
+    let discarded = false;
+    document.querySelectorAll('.mes').forEach((messageElement) => {
+        if (!(messageElement instanceof HTMLElement) || messageElement === nextMessageElement) return;
+        const messageText = messageElement.querySelector('.mes_text');
+        if (!(messageText instanceof HTMLElement) || !isVanillaEditOpen(messageElement, messageText)) return;
+        const actionBlock = messageElement.querySelector('.mes_block') ?? messageElement;
+        const cancel = actionBlock.querySelector('.mes_edit_cancel');
+        // Use SillyTavern's own cancel action so it restores the original
+        // source and clears its editor state. Never confirm a previous edit
+        // merely because the user chose to edit a different message.
+        if (cancel instanceof HTMLElement) {
+            cancel.click();
+            discarded = true;
+        }
+        removeNativeEditActionRow(messageElement);
+    });
+    if (discarded) scheduleNativeEditActionRelocation();
+    return discarded;
+}
+
 function openVanillaEdit(messageElement) {
     const nativeEdit = getNativeEditButton(messageElement);
     if (!(nativeEdit instanceof HTMLElement)) return;
+    if (activeEdit && activeEdit.messageElement !== messageElement) cancelEdit();
+    discardOtherVanillaEdits(messageElement);
     forcingVanillaEdit = true;
     try {
         nativeEdit.click();
@@ -1362,6 +1385,7 @@ function beginEdit(messageElement, messageText, event) {
         if (activeEdit.messageElement === messageElement) return;
         cancelEdit();
     }
+    discardOtherVanillaEdits(messageElement);
 
     const edit = {
         messageId,
@@ -1422,6 +1446,8 @@ function handleNativeEditClick(event) {
     const messageText = messageElement?.querySelector('.mes_text');
     if (!(messageElement instanceof HTMLElement) || !(messageText instanceof HTMLElement)) return;
     if (!isFormattedEditMode()) {
+        if (activeEdit && activeEdit.messageElement !== messageElement) cancelEdit();
+        discardOtherVanillaEdits(messageElement);
         // Native editing creates its textarea and action buttons during the
         // click handler. Relocate them on the next frame after creation.
         scheduleNativeEditActionRelocation();
