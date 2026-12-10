@@ -438,7 +438,9 @@ function selectedHistoryProfileId() {
 
 function renderHistoryProfileSelect() {
     const select = panel?.querySelector('.stplus-chat-history-profile');
-    if (!(select instanceof HTMLSelectElement)) return;
+    // Keep this capability-based: the module's test and older DOM shims do
+    // not expose the browser's HTMLSelectElement constructor.
+    if (!select || typeof select.replaceChildren !== 'function') return;
     const selected = selectedHistoryProfileId();
     const current = select.value;
     select.replaceChildren();

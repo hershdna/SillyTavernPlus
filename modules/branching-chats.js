@@ -1234,6 +1234,19 @@ function normalizeLiveSwipeState(message) {
     return true;
 }
 
+// SillyTavern's native editor updates mes immediately, while some edit paths
+// leave the current entry in swipes stale until a later save/render. The
+// visible, confirmed message is authoritative once generation is settled.
+// Reconcile it before any graph snapshot or branch replacement is built.
+function reconcileLiveActiveSwipeContent(message) {
+    if (!Array.isArray(message?.swipes) || message.swipes.length === 0) return false;
+    const swipeIndex = getActiveSwipeIndex(message);
+    const liveContent = String(message?.mes ?? '');
+    if (String(message.swipes[swipeIndex] ?? '') === liveContent) return false;
+    message.swipes[swipeIndex] = liveContent;
+    return true;
+}
+
 function getVariantContents(message) {
     if (Array.isArray(message?.swipes) && message.swipes.length > 0) {
         return message.swipes.map((swipe) => String(swipe ?? ''));
@@ -1728,6 +1741,7 @@ function syncGraph(force = false) {
     const activePath = [];
     chat.forEach((message, sourceIndex) => {
         normalizeLiveSwipeState(message);
+        reconcileLiveActiveSwipeContent(message);
         mergeGeneratedSiblingIntoSwipe(message, parentId, sourceIndex);
         const variants = getVariantContents(message);
         const requestedSwipeIndex = Math.min(getActiveSwipeIndex(message), variants.length - 1);
@@ -2339,6 +2353,7 @@ function refreshLiveSwipeNode(messageIndex) {
     const message = getChat()[messageIndex];
     if (!message || !graph?.nodes) return false;
     normalizeLiveSwipeState(message);
+    reconcileLiveActiveSwipeContent(message);
     const node = getActiveChatNode(messageIndex, message);
     if (!node) return false;
     const variants = getVariantContents(message);
@@ -3006,6 +3021,21 @@ function bindEvents() {
             deletedSwipeSlotsPending = deletedSwipeSlotsPending.slice(-32);
         }
         deletionSyncPending = true;
+        // Native deleteSwipe() has already compacted swipes/swipe_info before
+        // it emits this event. Reconcile the canonical tree immediately,
+        // before MESSAGE_SWIPED, DOM mutation, or a button click can ask the
+        // tree to repopulate native swipes from a stale sibling node.
+        //
+        // A live generation is the sole exception: its message object is not
+        // stable yet, so retain the pending slot and reconcile at the normal
+        // settled lifecycle boundary instead.
+        if (!generationActive && graph) {
+            reconcileDeletedGraph(graph, getChat(), deletedSwipeSlotsPending);
+            deletionSyncPending = false;
+            deletedSwipeSlotsPending = [];
+            lastChatSignature = '';
+            schedulePersist();
+        }
         if (!generationActive) scheduleSync(0);
     };
     const onSwipe = () => {

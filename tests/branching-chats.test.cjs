@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, reconcileLiveActiveSwipeContent, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -54,6 +54,15 @@ test('an out-of-range native swipe index is normalized to its visible variant', 
     assert.equal(api.normalizeLiveSwipeState(message), true);
     assert.equal(message.swipe_id, 2);
     assert.equal(api.normalizeLiveSwipeState(message), false);
+});
+
+test('a confirmed native edit updates its active swipe before tree reconciliation', () => {
+    const api = loadApi();
+    const message = { mes: 'Edited reply', swipe_id: 0, swipes: ['Original reply', 'Other reply'] };
+
+    assert.equal(api.reconcileLiveActiveSwipeContent(message), true);
+    assert.deepEqual(message.swipes, ['Edited reply', 'Other reply']);
+    assert.equal(api.reconcileLiveActiveSwipeContent(message), false);
 });
 
 test('live swipe slot overrides a stale active-path selection', () => {
@@ -280,7 +289,9 @@ test('native endpoint swipe refreshes an edited immediately previous message in 
     const previous = {
         mes: 'Edited previous reply',
         name: 'Bot',
-        extra: { stplusBranchingNodeId: 'previous' },
+        swipes: ['Original previous reply'],
+        swipe_id: 0,
+        swipe_info: [{ extra: { stplusBranchingNodeId: 'previous' } }],
     };
     const endpoint = {
         mes: 'Current endpoint',
@@ -294,6 +305,7 @@ test('native endpoint swipe refreshes an edited immediately previous message in 
 
     assert.equal(graph.nodes.previous.content, 'Edited previous reply');
     assert.equal(graph.nodes.previous.message.mes, 'Edited previous reply');
+    assert.equal(previous.swipes[0], 'Edited previous reply');
     assert.equal(graph.nodes.endpoint.content, 'Current endpoint');
 });
 
