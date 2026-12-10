@@ -435,6 +435,31 @@ test('sidecar compaction stores each swipe set once and removes message snapshot
     assert.equal(compact.nodes.b.message.mes, 'second');
 });
 
+test('schema 4 sidecars retain each dormant branch variant during migration', () => {
+    const api = loadApi();
+    const graph = {
+        messageRecords: {
+            'root|1|assistant': {
+                base: { name: 'Bot' },
+                swipes: ['first legacy reply', 'second legacy reply'],
+                swipeInfo: [{ extra: { marker: 1 } }, { extra: { marker: 2 } }],
+            },
+        },
+        nodes: {
+            first: { id: 'first', parentId: null, sourceIndex: 1, swipeIndex: 0, role: 'assistant', content: 'first legacy reply' },
+            second: { id: 'second', parentId: null, sourceIndex: 1, swipeIndex: 1, role: 'assistant', content: 'second legacy reply' },
+        },
+        activePath: ['second'],
+    };
+
+    api.hydrateGraph(graph);
+
+    assert.equal(graph.nodes.first.message.swipe_id, 0);
+    assert.equal(graph.nodes.first.message.mes, 'first legacy reply');
+    assert.equal(graph.nodes.second.message.swipe_id, 1);
+    assert.equal(graph.nodes.second.message.mes, 'second legacy reply');
+});
+
 test('chat metadata fallback keeps only the compact tree index', () => {
     const api = loadApi();
     const graph = {

@@ -924,6 +924,16 @@ function ensureTurnRecords(targetGraph) {
                 })),
             };
         }
+        // Schema 4 had no per-variant ID in the sidecar. Bind each migrated
+        // array slot to the stable node ID before hydration; otherwise every
+        // dormant branch node would temporarily resolve to variant zero.
+        const migrated = targetGraph.turnRecords[node.turnId];
+        const legacyIndex = Number(node.swipeIndex);
+        if (legacy[node.messageRef]
+            && Number.isInteger(legacyIndex)
+            && migrated?.variants?.[legacyIndex]?.id?.startsWith('legacy-')) {
+            migrated.variants[legacyIndex].id = node.variantId;
+        }
     });
     Object.entries(targetGraph.turnRecords).forEach(([turnId, record]) => {
         targetGraph.turnRecords[turnId] = normalizeTurnRecord(record);
@@ -975,35 +985,6 @@ function rebuildTurnRecords(targetGraph) {
         };
     });
     return records;
-}
-
-function createMessageRecord(node) {
-    const source = clone(node?.message) ?? {};
-    const swipes = Array.isArray(source.swipes) ? source.swipes.map((value) => String(value ?? '')) : [];
-    const swipeInfo = Array.isArray(source.swipe_info) ? clone(source.swipe_info) : [];
-    delete source.swipes;
-    delete source.swipe_id;
-    delete source.swipe_info;
-    source.mes = String(node?.content ?? source.mes ?? '');
-    return { base: source, swipes, swipeInfo };
-}
-
-function mergeMessageRecord(target, node) {
-    const incoming = createMessageRecord(node);
-    if (!target || typeof target !== 'object') return incoming;
-    if (!target.base || typeof target.base !== 'object') target.base = incoming.base;
-    if (!Array.isArray(target.swipes)) target.swipes = [];
-    if (!Array.isArray(target.swipeInfo)) target.swipeInfo = [];
-    incoming.swipes.forEach((value, index) => {
-        if (target.swipes[index] === undefined || target.swipes[index] === null) target.swipes[index] = value;
-    });
-    if (String(node?.content ?? '').length > 0 || target.swipes[node.swipeIndex] === undefined) {
-        target.swipes[node.swipeIndex] = String(node?.content ?? '');
-    }
-    incoming.swipeInfo.forEach((value, index) => {
-        if (target.swipeInfo[index] === undefined) target.swipeInfo[index] = value;
-    });
-    return target;
 }
 
 function compactGraph(targetGraph, { includeRecords = true } = {}) {
