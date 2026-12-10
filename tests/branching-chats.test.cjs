@@ -18,7 +18,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, reconcileLiveActiveSwipeContent, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, canInteractWithSwipeControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; }, setNativeGenerationUiSettling: value => { nativeGenerationUiSettling = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, reconcileLiveActiveSwipeContent, compactGraph, hydrateGraph, getSidecarName, ensureNode, ensureTurnRecordNodes, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, canInteractWithSwipeControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; }, setNativeGenerationUiSettling: value => { nativeGenerationUiSettling = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -183,6 +183,38 @@ test('deleting one native swipe removes only that swipe subtree', () => {
 
     assert.deepEqual(Object.keys(graph.nodes), ['s0']);
     assert.deepEqual(graph.activePath, []);
+});
+
+test('a deleted native swipe cannot be resurrected from its canonical turn record', () => {
+    const api = loadApi();
+    const graph = {
+        nodes: {
+            s0: node('s0', null, 0, 'Greeting 0', 'assistant', 0),
+            s1: node('s1', null, 0, 'Greeting 1', 'assistant', 1),
+        },
+        activePath: ['s0'],
+        turnRecords: {
+            'turn:root|0|assistant': {
+                base: {},
+                variants: [
+                    { id: 's0', text: 'Greeting 0' },
+                    { id: 's1', text: 'Greeting 1' },
+                ],
+            },
+        },
+    };
+    const chat = [{
+        mes: 'Greeting 0',
+        swipes: ['Greeting 0'],
+        swipe_id: 0,
+        swipe_info: [{ extra: { stplusBranchingNodeId: 's0' } }],
+    }];
+
+    api.reconcileDeletedGraph(graph, chat, [{ messageIndex: 0, swipeIndex: 1 }]);
+    api.ensureTurnRecordNodes(graph);
+
+    assert.deepEqual(Object.keys(graph.nodes), ['s0']);
+    assert.deepEqual(graph.turnRecords['turn:root|0|assistant'].variants.map((variant) => variant.id), ['s0']);
 });
 
 test('a swipe shifted left after middle deletion retains its node ID', () => {

@@ -1428,6 +1428,40 @@ function collectGraphDescendants(targetGraph, rootId) {
     return descendants;
 }
 
+function removeDeletedTurnVariants(targetGraph, removeIds) {
+    if (!targetGraph?.turnRecords || !removeIds?.size) return false;
+    const removedByTurn = new Map();
+    removeIds.forEach((id) => {
+        const node = targetGraph.nodes?.[id];
+        if (!node) return;
+        const turnId = getNodeTurnId(node);
+        if (!removedByTurn.has(turnId)) removedByTurn.set(turnId, []);
+        removedByTurn.get(turnId).push(node);
+    });
+    let changed = false;
+    removedByTurn.forEach((removedNodes, turnId) => {
+        const record = targetGraph.turnRecords[turnId];
+        if (!record || !Array.isArray(record.variants)) return;
+        const removedVariantIds = new Set(removedNodes.map((node) => getNodeVariantId(node)));
+        const removedSlots = new Set(removedNodes.map((node) => Number(node.swipeIndex)));
+        const survivingNodes = Object.values(targetGraph.nodes ?? {}).filter((node) =>
+            !removeIds.has(node.id) && getNodeTurnId(node) === turnId);
+        if (survivingNodes.length === 0) {
+            delete targetGraph.turnRecords[turnId];
+            changed = true;
+            return;
+        }
+        const variants = record.variants.filter((variant, index) =>
+            !removedVariantIds.has(String(variant?.id ?? ''))
+            && !removedSlots.has(index));
+        if (variants.length !== record.variants.length) {
+            record.variants = variants;
+            changed = true;
+        }
+    });
+    return changed;
+}
+
 function pruneDeletedGraphNodes(targetGraph, liveIds, deletedNodeIds = []) {
     if (!targetGraph?.nodes) return false;
     const activeIds = new Set(targetGraph.activePath ?? []);
@@ -1475,6 +1509,11 @@ function pruneDeletedGraphNodes(targetGraph, liveIds, deletedNodeIds = []) {
         removeIds.add(id);
     });
     if (removeIds.size === 0) return false;
+
+    // Nodes are not the sole canonical representation: turnRecords retain
+    // dormant swipe variants for sidecar hydration. Delete both together, or
+    // the next ensureTurnRecordNodes() pass will recreate a deleted swipe.
+    removeDeletedTurnVariants(targetGraph, removeIds);
 
     const nearestSurvivingParent = (node) => {
         let parentId = node.parentId ?? null;
