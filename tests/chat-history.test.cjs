@@ -8,7 +8,7 @@ function fixture() {
     class Element { constructor() { this.value = ''; this.disabled = false; this.hidden = false; } }
     const nodes = new Map();
     for (const key of ['summary', 'status', 'stale', 'info', 'depth', 'inject']) nodes.set('.stplus-chat-history-' + key, new Element());
-    for (const key of ['generate', 'save', 'clear']) nodes.set(`[data-action="${key}"]`, new Element());
+    for (const key of ['generate', 'save', 'undo', 'clear']) nodes.set(`[data-action="${key}"]`, new Element());
     let metadata = { integrity: 'chat-a' };
     let chatId = 'chat-a';
     let chat = [message('a'), message('b')];
@@ -29,7 +29,7 @@ function fixture() {
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/chat-history.js'), 'utf8')
         .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { render, saveEditedSummary, getSnapshot, generateSummary, clearCurrentSummary, resolveStale, injectCurrentSummary, stripBookmarks, parseBookmark, editableSummary };', sandbox);
+    vm.runInContext(source + '\nthis.api = { render, saveEditedSummary, getSnapshot, generateSummary, clearCurrentSummary, resolveStale, undoHistory, injectCurrentSummary, stripBookmarks, parseBookmark, editableSummary };', sandbox);
     sandbox.testPanel = { querySelector: s => nodes.get(s) || null };
     vm.runInContext("panel = testPanel; settings = { chatHistoryEnabled: true, chatHistoryAutoInjectEnabled: true };", sandbox);
     return { api: sandbox.api, sandbox, nodes, document, prompts,
@@ -68,6 +68,27 @@ test('editing a summary does not move its bookmark over new messages', async () 
     await f.edit('Pruned summary');
     assert.equal(f.api.getSnapshot().anchorIndex, 1);
     assert.equal(f.api.getSnapshot().newMessages.length, 1);
+});
+
+test('Undo restores the prior saved history state and survives reload', async () => {
+    const f = fixture();
+    await f.edit('First history');
+    await f.edit('Second history');
+    assert.equal(f.api.getSnapshot().record.summary, 'Second history\n\n[[history:2]]');
+    await f.api.undoHistory();
+    assert.equal(f.api.getSnapshot().record.summary, 'First history\n\n[[history:2]]');
+    assert.equal(f.metadata.stplusChatHistory.undo.length, 1);
+    f.reload();
+    assert.equal(f.api.getSnapshot().record.summary, 'First history\n\n[[history:2]]');
+});
+
+test('Undo restores a summary cleared from active use', async () => {
+    const f = fixture();
+    await f.edit('Restore after clear');
+    await f.api.clearCurrentSummary();
+    assert.equal(f.api.getSnapshot().record, null);
+    await f.api.undoHistory();
+    assert.equal(f.api.getSnapshot().record.summary, 'Restore after clear\n\n[[history:2]]');
 });
 
 test('incremental generation sends only previous summary and new range; retains checkpoints', async () => {

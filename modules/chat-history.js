@@ -10,6 +10,7 @@ const NODE_ID_FIELD = 'stplusBranchingNodeId';
 const DEFAULT_PROMPT = 'Write a concise bullet list of only the important events, decisions, facts, relationships, and unresolved threads. Do not include filler or commentary about the summary itself.';
 const DEFAULT_HEADER = 'Chat history summary:';
 const MAX_ARCHIVED_RECORDS = 20;
+const MAX_UNDO_STATES = 20;
 
 let context = null;
 let settings = null;
@@ -222,15 +223,38 @@ function getSnapshotMessages(chat) {
     }));
 }
 
-function normalizeState(raw) {
-    if (!raw || typeof raw !== 'object') return { version: 1, records: [], archived: [] };
+function normalizeUndoState(raw) {
+    if (!raw || typeof raw !== 'object') return null;
     const records = Array.isArray(raw.records)
         ? raw.records.filter((record) => record && typeof record === 'object' && typeof record.summary === 'string')
         : [];
     const archived = Array.isArray(raw.archived)
         ? raw.archived.filter((record) => record && typeof record === 'object' && typeof record.summary === 'string')
         : [];
-    return { version: 1, records, archived: archived.slice(-MAX_ARCHIVED_RECORDS) };
+    return { records, archived: archived.slice(-MAX_ARCHIVED_RECORDS), createdAt: Number(raw.createdAt) || 0 };
+}
+
+function normalizeState(raw) {
+    if (!raw || typeof raw !== 'object') return { version: 2, records: [], archived: [], undo: [] };
+    const records = Array.isArray(raw.records)
+        ? raw.records.filter((record) => record && typeof record === 'object' && typeof record.summary === 'string')
+        : [];
+    const archived = Array.isArray(raw.archived)
+        ? raw.archived.filter((record) => record && typeof record === 'object' && typeof record.summary === 'string')
+        : [];
+    const undo = Array.isArray(raw.undo)
+        ? raw.undo.map(normalizeUndoState).filter(Boolean).slice(-MAX_UNDO_STATES)
+        : [];
+    return { version: 2, records, archived: archived.slice(-MAX_ARCHIVED_RECORDS), undo };
+}
+
+function pushUndoState(state) {
+    const prior = {
+        records: clone(state.records),
+        archived: clone(state.archived),
+        createdAt: Date.now(),
+    };
+    state.undo = [...(state.undo ?? []), prior].slice(-MAX_UNDO_STATES);
 }
 
 function readState() {
@@ -263,9 +287,10 @@ async function writeState(state) {
     const live = getLiveContext();
     const metadata = live?.chatMetadata ?? live?.chat_metadata;
     const payload = {
-        version: 1,
+        version: 2,
         records: state.records,
         archived: state.archived.slice(-MAX_ARCHIVED_RECORDS),
+        undo: (state.undo ?? []).slice(-MAX_UNDO_STATES),
     };
     // Update only the current chat. Never mutate the startup context's
     // metadata: that object may belong to a chat which has since been closed.
@@ -528,6 +553,7 @@ async function generateSummary() {
             throw new Error('The chat or branch changed during generation. Generate again for the current chat.');
         }
         const state = readState();
+        pushUndoState(state);
         const existing = !full && snapshot.record && !snapshot.stale
             ? state.records.find((record) => record.id === snapshot.record.id)
             : null;
@@ -591,6 +617,7 @@ async function saveEditedSummary() {
         return;
     }
     const state = readState();
+    pushUndoState(state);
     const record = snapshot.record && !snapshot.stale
         ? state.records.find((item) => item.id === snapshot.record.id)
         : null;
@@ -641,6 +668,7 @@ async function clearCurrentSummary() {
     const state = readState();
     const record = state.records.find((item) => item.id === snapshot.record.id);
     if (!record) return;
+    pushUndoState(state);
     const cleared = state.records.filter(item => item.id === record.id || isPrefix(item.pathIds, snapshot.pathIds));
     state.records = state.records.filter(item => !cleared.includes(item));
     state.archived.push(...cleared.map(item => ({ ...item, archived: true, archivedAt: Date.now(), archiveReason: 'cleared' })));
@@ -659,6 +687,7 @@ async function resolveStale(action) {
     const state = readState();
     const record = state.records.find((item) => item.id === snapshot.record.id);
     if (!record) return;
+    if (action === 'keep' || action === 'prune') pushUndoState(state);
     if (action === 'keep') {
         record.allowStale = true;
         record.acceptedScope = snapshotScope(snapshot);
@@ -668,12 +697,39 @@ async function resolveStale(action) {
         state.records = state.records.filter((item) => item.id !== record.id);
         state.archived.push({ ...record, archived: true, archivedAt: Date.now(), archiveReason: 'stale-pruned' });
     } else if (action === 'regenerate') {
-        record.allowStale = false;
         forceFullGeneration = true;
+        await generateSummary();
+        return;
     }
     await writeState(state);
-    if (action === 'regenerate') await generateSummary();
-    else render();
+    render();
+}
+
+async function undoHistory() {
+    if (actionInProgress) return;
+    const state = readState();
+    const previous = state.undo?.at(-1);
+    if (!previous) {
+        globalThis.toastr?.info?.('There is no earlier Chat History state to restore.');
+        return;
+    }
+    actionInProgress = true;
+    try {
+        state.records = clone(previous.records);
+        state.archived = clone(previous.archived);
+        state.undo = state.undo.slice(0, -1);
+        await writeState(state);
+        generation = null;
+        drafts.clear();
+        renderedValue = '';
+        globalThis.toastr?.success?.('Previous Chat History state restored.');
+    } catch (error) {
+        console.error('[SillyTavernPlus] Restoring previous Chat History state failed:', error);
+        globalThis.toastr?.error?.(`Could not restore history: ${error.message || error}`);
+    } finally {
+        actionInProgress = false;
+        render();
+    }
 }
 
 function setInputValue(selector, value) {
@@ -693,6 +749,7 @@ function render() {
     const sourceInfo = panel.querySelector('.stplus-chat-history-info');
     const generateButton = panel.querySelector('[data-action="generate"]');
     const saveButton = panel.querySelector('[data-action="save"]');
+    const undoButton = panel.querySelector('[data-action="undo"]');
     const clearButton = panel.querySelector('[data-action="clear"]');
     const hasSummary = Boolean(snapshot.record?.summary);
     if (status) {
@@ -721,6 +778,7 @@ function render() {
         generateButton.textContent = hasSummary && !snapshot.stale ? 'Update summary' : 'Generate summary';
     }
     if (saveButton instanceof HTMLButtonElement) saveButton.disabled = actionInProgress || !snapshot.chatKey;
+    if (undoButton instanceof HTMLButtonElement) undoButton.disabled = actionInProgress || !snapshot.chatKey || readState().undo.length === 0;
     if (clearButton instanceof HTMLButtonElement) clearButton.disabled = actionInProgress || !hasSummary;
     const stopButton = panel.querySelector('[data-action="stop"]');
     if (stopButton) stopButton.hidden = !actionInProgress || !generation || generation.progress.done;
@@ -778,11 +836,12 @@ function createWindow() {
     actions.className = 'stplus-chat-history-actions';
     const generate = createButton('Generate summary', 'generate', 'Generate or update the summary from the active branch');
     const saveSummary = createButton('Save edited summary', 'save', 'Save changes made directly to the summary');
+    const undo = createButton('Undo', 'undo', 'Restore the previous saved Chat History state');
     const clear = createButton('Clear', 'clear', 'Remove this summary from active use');
     const stop = createButton('Stop', 'stop', 'Stop this summary request without changing the saved summary');
     stop.hidden = true;
     stop.addEventListener('click', () => generation?.controller.abort());
-    actions.append(generate, saveSummary, clear, stop);
+    actions.append(generate, saveSummary, undo, clear, stop);
     const bookmarkHelp = document.createElement('small');
     bookmarkHelp.textContent = 'Bookmark: [[history:4]] = through message 4 (1-based). Last tag wins. Edit/delete tags, then Save. No tag means the next update reads all messages. Tags are never injected.';
 
@@ -883,6 +942,7 @@ function createWindow() {
 
     generate.addEventListener('click', generateSummary);
     saveSummary.addEventListener('click', saveEditedSummary);
+    undo.addEventListener('click', undoHistory);
     clear.addEventListener('click', clearCurrentSummary);
     keep.addEventListener('click', () => resolveStale('keep'));
     prune.addEventListener('click', () => resolveStale('prune'));
