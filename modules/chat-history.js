@@ -1,4 +1,4 @@
-import { generateHistory, createHistoryReasoningView } from './history-generation.js?v=0.5.88';
+import { generateHistory, getHistoryConnectionProfiles, createHistoryReasoningView } from './history-generation.js?v=0.5.89';
 import { refreshSavedMovingUiState } from './movingui-drag.js?v=0.5.132';
 
 const MODULE_BUTTON_ID = 'stplus-chat-history-button';
@@ -18,6 +18,8 @@ let refreshTimer = null;
 let listenersBound = false;
 let actionInProgress = false;
 let forceFullGeneration = false;
+let historyConnectionProfiles = [];
+let profileLoadPromise = null;
 const drafts = new Map();
 let renderedScope = null;
 let renderedValue = '';
@@ -429,6 +431,47 @@ function getGenerator() {
     return generateHistory;
 }
 
+function selectedHistoryProfileId() {
+    const value = settings?.chatHistoryConnectionProfileId;
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function renderHistoryProfileSelect() {
+    const select = panel?.querySelector('.stplus-chat-history-profile');
+    if (!(select instanceof HTMLSelectElement)) return;
+    const selected = selectedHistoryProfileId();
+    const current = select.value;
+    select.replaceChildren();
+    const active = document.createElement('option');
+    active.value = '';
+    active.textContent = 'Current active connection';
+    select.append(active);
+    historyConnectionProfiles.forEach((profile) => {
+        const option = document.createElement('option');
+        option.value = profile.id;
+        option.textContent = profile.name;
+        select.append(option);
+    });
+    select.value = historyConnectionProfiles.some((profile) => profile.id === selected) ? selected : '';
+    if (current && current !== select.value && document.activeElement !== select) select.value = current;
+    select.disabled = actionInProgress;
+}
+
+function refreshHistoryProfileOptions() {
+    if (profileLoadPromise) return profileLoadPromise;
+    profileLoadPromise = Promise.resolve(getHistoryConnectionProfiles())
+        .then((profiles) => {
+            historyConnectionProfiles = Array.isArray(profiles) ? profiles : [];
+            renderHistoryProfileSelect();
+        })
+        .catch(() => {
+            historyConnectionProfiles = [];
+            renderHistoryProfileSelect();
+        })
+        .finally(() => { profileLoadPromise = null; });
+    return profileLoadPromise;
+}
+
 async function generateSummary() {
     if (actionInProgress) return;
     const snapshot = getSnapshot();
@@ -459,6 +502,7 @@ async function generateSummary() {
         }
         const result = await generator({
             prompt: buildSummaryPrompt(snapshot, previousSummary, sourceMessages),
+            profileId: selectedHistoryProfileId(),
             signal: currentGeneration.controller.signal,
             onProgress: progress => {
                 const current = getSnapshot();
@@ -504,6 +548,7 @@ async function generateSummary() {
             generationReasoning: { ...currentGeneration.progress, text: '', done: true },
             summary,
             prompt: String(settings?.chatHistoryPrompt || DEFAULT_PROMPT),
+            connectionProfileId: selectedHistoryProfileId(),
             updatedAt: Date.now(),
             archived: false,
             allowStale: false,
@@ -683,6 +728,7 @@ function render() {
     if (depth instanceof HTMLInputElement && document.activeElement !== depth) depth.value = String(settings?.chatHistoryInjectionDepth ?? 4);
     const inject = panel.querySelector('.stplus-chat-history-inject');
     if (inject instanceof HTMLInputElement) inject.checked = settings?.chatHistoryAutoInjectEnabled !== false;
+    renderHistoryProfileSelect();
 }
 
 function createButton(label, action, title) {
@@ -766,6 +812,21 @@ function createWindow() {
     });
     promptField.append(promptLabel, prompt);
 
+    const profileField = document.createElement('div');
+    profileField.className = 'stplus-chat-history-field';
+    const profileLabel = document.createElement('label');
+    profileLabel.textContent = 'Generation connection';
+    profileLabel.htmlFor = 'stplus-chat-history-profile';
+    const profile = document.createElement('select');
+    profile.id = 'stplus-chat-history-profile';
+    profile.className = 'stplus-chat-history-profile';
+    profile.title = 'Use this Connection Manager profile only for Chat History generation.';
+    profile.addEventListener('change', () => {
+        settings.chatHistoryConnectionProfileId = profile.value || null;
+        save();
+    });
+    profileField.append(profileLabel, profile);
+
     const headerField = document.createElement('div');
     headerField.className = 'stplus-chat-history-field';
     const headerLabel = document.createElement('label');
@@ -810,7 +871,7 @@ function createWindow() {
         save();
     });
     injectLabel.append(inject, document.createTextNode('Inject the current valid summary into generation prompts'));
-    settingsGrid.append(promptField, headerField, depthField, injectLabel);
+    settingsGrid.append(promptField, profileField, headerField, depthField, injectLabel);
 
     const info = document.createElement('p');
     info.className = 'stplus-chat-history-info';
@@ -824,6 +885,7 @@ function createWindow() {
     keep.addEventListener('click', () => resolveStale('keep'));
     prune.addEventListener('click', () => resolveStale('prune'));
     regenerate.addEventListener('click', () => resolveStale('regenerate'));
+    void refreshHistoryProfileOptions();
     return panel;
 }
 
@@ -896,9 +958,11 @@ function bindEvents() {
         'APP_READY', 'CHAT_CHANGED', 'CHAT_CREATED', 'CHAT_LOADED', 'CHAT_DELETED',
         'MESSAGE_EDITED', 'MESSAGE_DELETED', 'MESSAGE_UPDATED',
         'MESSAGE_SENT', 'MESSAGE_RECEIVED', 'CHARACTER_MESSAGE_RENDERED', 'USER_MESSAGE_RENDERED',
-        'GENERATION_ENDED', 'SETTINGS_UPDATED',
+        'GENERATION_ENDED', 'SETTINGS_UPDATED', 'CONNECTION_PROFILE_CREATED', 'CONNECTION_PROFILE_DELETED', 'CONNECTION_PROFILE_UPDATED',
     ];
     names.map((name) => types[name]).filter(Boolean).forEach((eventName) => source.on(eventName, scheduleRefresh));
+    ['CONNECTION_PROFILE_CREATED', 'CONNECTION_PROFILE_DELETED', 'CONNECTION_PROFILE_UPDATED'].map((name) => types[name]).filter(Boolean)
+        .forEach((eventName) => source.on(eventName, () => void refreshHistoryProfileOptions()));
     if (types.MESSAGE_SWIPED) source.on(types.MESSAGE_SWIPED, scheduleSwipeRefresh);
     listenersBound = true;
 }

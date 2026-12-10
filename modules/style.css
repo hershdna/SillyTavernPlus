@@ -1138,7 +1138,8 @@ body[data-generating="true"] .stplus-branch-swipe-controls {
 }
 
 .stplus-chat-history-field input,
-.stplus-chat-history-field textarea {
+.stplus-chat-history-field textarea,
+.stplus-chat-history-field select {
     box-sizing: border-box;
     width: 100%;
     padding: 6px 7px;

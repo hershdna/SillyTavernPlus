@@ -1,6 +1,60 @@
+export async function getHistoryConnectionProfiles() {
+    try {
+        const { ConnectionManagerRequestService } = await import('/scripts/extensions/shared.js');
+        return ConnectionManagerRequestService.getSupportedProfiles()
+            .map(({ id, name, api, model }) => ({
+                id: String(id ?? ''),
+                name: String(name || model || api || id || ''),
+            }))
+            .filter((profile) => profile.id && profile.name)
+            .sort((left, right) => left.name.localeCompare(right.name));
+    } catch {
+        // Connection Manager is optional. The default active connection
+        // remains available even when it is disabled or has no profiles.
+        return [];
+    }
+}
+
+async function generateHistoryWithProfile({ prompt, profileId, signal, onProgress }) {
+    const core = await import('/script.js');
+    const { ConnectionManagerRequestService } = await import('/scripts/extensions/shared.js');
+    if (core.is_send_press) throw new Error('Wait for the current chat generation to finish.');
+    signal.throwIfAborted();
+    const started = Date.now();
+    let last = { text: '', reasoning: '', duration: 0, type: 'model' };
+    const report = (text, reasoning = '', done = false) => {
+        last = { text: String(text ?? ''), reasoning: String(reasoning ?? ''), duration: Date.now() - started, type: 'model' };
+        onProgress?.({ ...last, done });
+        return last;
+    };
+    const messages = [{ role: 'user', content: prompt }];
+    const preparedPrompt = ConnectionManagerRequestService.constructPrompt(messages, profileId);
+    const response = await ConnectionManagerRequestService.sendRequest(
+        profileId,
+        preparedPrompt,
+        core.amount_gen,
+        { stream: true, signal, extractData: true, includePreset: true, includeInstruct: true },
+    );
+    if (typeof response === 'function') {
+        for await (const chunk of response()) {
+            signal.throwIfAborted();
+            report(chunk?.text, chunk?.state?.reasoning ?? chunk?.reasoning ?? '');
+        }
+        return report(last.text, last.reasoning, true);
+    }
+    return report(
+        response?.text ?? response?.content ?? response?.message ?? '',
+        response?.reasoning ?? response?.extra?.reasoning ?? '',
+        true,
+    );
+}
+
 // Use SillyTavern's own request builders and stream decoders. Do not install
 // a StreamingProcessor or a synthetic message in the user's actual chat.
-export async function generateHistory({ prompt, signal, onProgress }) {
+export async function generateHistory({ prompt, signal, onProgress, profileId = null }) {
+    if (typeof profileId === 'string' && profileId.trim()) {
+        return generateHistoryWithProfile({ prompt, profileId: profileId.trim(), signal, onProgress });
+    }
     const core = await import('/script.js');
     const reasoning = await import('/scripts/reasoning.js');
     const { power_user } = await import('/scripts/power-user.js');

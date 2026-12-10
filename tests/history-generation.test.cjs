@@ -39,6 +39,24 @@ function fixture(api = 'openai', streaming = true) {
             getTextGenGenerationData: async (...args) => {calls.push(['text-build', ...args]); return {};},
             generateTextGenWithStreaming: streamFactory,
         },
+        '/scripts/extensions/shared.js': {
+            ConnectionManagerRequestService: {
+                getSupportedProfiles: () => [
+                    { id: 'history-profile', name: 'History Model', api: 'openai', model: 'history-model' },
+                    { id: 'second-profile', name: 'Second Model', api: 'textgenerationwebui', model: 'second-model' },
+                ],
+                constructPrompt: (messages, profileId) => {
+                    calls.push(['profile-prompt', profileId, messages]);
+                    return messages;
+                },
+                sendRequest: async (profileId, prompt, maxTokens, options) => {
+                    calls.push(['profile-request', profileId, prompt, maxTokens, options]);
+                    return async function* () {
+                        yield { text: 'Profile summary', state: { reasoning: 'Profile reasoning' } };
+                    };
+                },
+            },
+        },
     };
     let cancelled = false;
     const events = [{data:JSON.stringify({reasoning:'Live thought'})}, {data:JSON.stringify({text:'Summary'})}, {data:'[DONE]'}];
@@ -54,9 +72,10 @@ function fixture(api = 'openai', streaming = true) {
     });
     const source = fs.readFileSync(path.join(__dirname,'../modules/history-generation.js'),'utf8')
         .replace(/^export /gm,'').replace(/import\(/g,'importNative(');
-    vm.runInContext(source + '\nthis.generate = generateHistory;',sandbox);
+    vm.runInContext(source + '\nthis.api = { generateHistory, getHistoryConnectionProfiles };',sandbox);
     return { calls, progress, core, native, get cancelled(){ return cancelled; },
-        run: (signal = new AbortController().signal) => sandbox.generate({prompt:'Only new messages',signal,onProgress:p=>progress.push(p)}),
+        run: (signal = new AbortController().signal, profileId = null) => sandbox.api.generateHistory({prompt:'Only new messages',signal,onProgress:p=>progress.push(p), profileId}),
+        profiles: () => sandbox.api.getHistoryConnectionProfiles(),
     };
 }
 
@@ -83,4 +102,28 @@ test('nonstreaming fallback returns actual reasoning and cancellation never send
     const controller = new AbortController(); controller.abort();
     await assert.rejects(f.run(controller.signal), {name:'AbortError'});
     assert.equal(f.calls.some(c=>c[0]==='fetch'),false);
+});
+
+test('selected history profile uses Connection Manager without switching the active connection', async () => {
+    const f = fixture();
+    const result = await f.run(new AbortController().signal, 'history-profile');
+
+    const request = f.calls.find(call => call[0] === 'profile-request');
+    assert.equal(request[1], 'history-profile');
+    assert.equal(request[3], f.core.amount_gen);
+    assert.equal(request[4].signal instanceof AbortSignal, true);
+    assert.equal(f.calls.some(call => call[0] === 'fetch'), false);
+    assert.equal(result.text, 'Profile summary');
+    assert.equal(result.reasoning, 'Profile reasoning');
+});
+
+test('history profile list exposes supported Connection Manager profiles in display order', async () => {
+    const f = fixture();
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(await f.profiles())),
+        [
+            { id: 'history-profile', name: 'History Model' },
+            { id: 'second-profile', name: 'Second Model' },
+        ],
+    );
 });
