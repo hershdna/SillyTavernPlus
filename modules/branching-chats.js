@@ -932,6 +932,56 @@ function rebuildTurnRecords(targetGraph) {
     return records;
 }
 
+// A sidecar can legitimately contain more variants than the graph has nodes:
+// older builds stored the full native swipe array even when a late DOM/event
+// reconciliation missed one of its siblings. The record is canonical, so
+// restore those meaningful variants as navigable tree nodes rather than
+// silently making them unreachable.
+function ensureTurnRecordNodes(targetGraph) {
+    const records = ensureTurnRecords(targetGraph);
+    Object.entries(records).forEach(([turnId, record]) => {
+        const siblings = Object.values(targetGraph?.nodes ?? {})
+            .filter((node) => getNodeTurnId(node) === turnId);
+        const template = siblings[0];
+        if (!template || !Array.isArray(record?.variants)) return;
+        const swipes = record.variants.map((variant) => String(variant?.text ?? ''));
+        const swipeInfo = record.variants.map((variant) => variant?.swipeInfo);
+        record.variants.forEach((variant, swipeIndex) => {
+            if (siblings.some((node) => node.variantId === variant.id || Number(node.swipeIndex) === swipeIndex)) return;
+            const content = String(variant?.text ?? '');
+            const syntheticMessage = {
+                ...(clone(record.base) ?? {}),
+                swipes: [...swipes],
+                swipe_id: swipeIndex,
+                mes: content,
+            };
+            if (swipeInfo.some((value) => value !== undefined)) syntheticMessage.swipe_info = clone(swipeInfo);
+            if (!isRepresentableVariant(syntheticMessage, swipeIndex, content)) return;
+            const id = typeof variant?.id === 'string'
+                && variant.id
+                && !targetGraph.nodes[variant.id]
+                ? variant.id
+                : newId();
+            variant.id = id;
+            const node = {
+                ...clone(template),
+                id,
+                key: getNodeKey(template.parentId, template.sourceIndex, swipeIndex, content),
+                swipeIndex,
+                variantCount: record.variants.length,
+                content,
+                message: syntheticMessage,
+                turnId,
+                variantId: id,
+                createdAt: Number(template.createdAt) || Date.now(),
+            };
+            targetGraph.nodes[id] = node;
+            siblings.push(node);
+        });
+    });
+    return targetGraph;
+}
+
 function compactGraph(targetGraph, { includeRecords = true } = {}) {
     rebuildTurnRecords(targetGraph);
     const compact = {
@@ -988,6 +1038,7 @@ function hydrateGraph(targetGraph) {
         message.mes = String(node.content ?? message.mes ?? '');
         node.message = message;
     });
+    ensureTurnRecordNodes(targetGraph);
     return targetGraph;
 }
 
@@ -1164,6 +1215,23 @@ function getActiveSwipeIndex(message) {
     const current = String(message?.mes ?? '');
     const matching = message.swipes.findIndex((swipe) => String(swipe) === current);
     return matching >= 0 ? matching : 0;
+}
+
+// Native stopped/failed generations can advance swipe_id before a matching
+// entry reaches swipes. Once the turn is settled, the array is authoritative:
+// an impossible index (for example 4/3) must not become a phantom branch.
+function normalizeLiveSwipeState(message) {
+    if (!Array.isArray(message?.swipes) || message.swipes.length === 0) return false;
+    const rawIndex = Number.parseInt(message.swipe_id, 10);
+    if (Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < message.swipes.length) return false;
+    const current = String(message?.mes ?? '');
+    const matching = message.swipes.lastIndexOf(current);
+    const normalized = matching >= 0
+        ? matching
+        : Math.max(0, Math.min(Number.isInteger(rawIndex) ? rawIndex : 0, message.swipes.length - 1));
+    if (message.swipe_id === normalized) return false;
+    message.swipe_id = normalized;
+    return true;
 }
 
 function getVariantContents(message) {
@@ -1488,7 +1556,13 @@ function ensureNode(parentId, message, sourceIndex, swipeIndex, content, variant
     const normalizedParentId = parentId ?? null;
     if (persistedNode
         && persistedNode.sourceIndex === sourceIndex
-        && persistedNode.role === getNodeRole(message)) {
+        && persistedNode.role === getNodeRole(message)
+        // A retained ID can shift left after native deletion, but it must
+        // still identify either this exact swipe slot or its same content.
+        // Otherwise a stale swipe_info ID from another slot would migrate a
+        // node across the array and make the tree lose/swallow a swipe.
+        && (Number(persistedNode.swipeIndex) === swipeIndex
+            || String(persistedNode.content ?? '') === String(content ?? ''))) {
         // Native deletion compacts swipes, so a surviving swipe can move to a
         // lower index while retaining its embedded node ID. The embedded ID is
         // authoritative; preserve it and update its structural slot instead
@@ -1653,6 +1727,7 @@ function syncGraph(force = false) {
     let parentId = null;
     const activePath = [];
     chat.forEach((message, sourceIndex) => {
+        normalizeLiveSwipeState(message);
         mergeGeneratedSiblingIntoSwipe(message, parentId, sourceIndex);
         const variants = getVariantContents(message);
         const requestedSwipeIndex = Math.min(getActiveSwipeIndex(message), variants.length - 1);
@@ -1672,6 +1747,7 @@ function syncGraph(force = false) {
     });
     graph.activePath = activePath;
     rebuildTurnRecords(graph);
+    ensureTurnRecordNodes(graph);
     normalizeGraph(graph);
     if (!selectedNodeId || !graph.nodes[selectedNodeId]) selectedNodeId = activePath.at(-1) ?? null;
     schedulePersist();
@@ -2189,13 +2265,30 @@ function getCurrentNodeId() {
 }
 
 function getActiveChatNode(messageIndex, message = getChat()[messageIndex]) {
-    const activePathNodeId = graph?.activePath?.[messageIndex];
-    if (activePathNodeId && graph?.nodes?.[activePathNodeId]) {
-        return graph.nodes[activePathNodeId];
-    }
     const swipeIndex = getActiveSwipeIndex(message);
     const nodeId = getMessageNodeId(message, swipeIndex);
-    return nodeId && graph?.nodes?.[nodeId] ? graph.nodes[nodeId] : null;
+    if (nodeId && graph?.nodes?.[nodeId]) return graph.nodes[nodeId];
+
+    // The rendered chat is the authoritative selection after a native arrow
+    // changes swipe_id. Do not let a previously selected activePath node win
+    // over that live slot: doing so could update the old node with the new
+    // text, then make the next arrow appear to skip swipes.
+    const parentId = messageIndex > 0 ? graph?.activePath?.[messageIndex - 1] ?? null : null;
+    const structuralNode = findNodeByStructuralSlot(parentId, messageIndex, swipeIndex, message);
+    if (structuralNode) return structuralNode;
+
+    const activePathNodeId = graph?.activePath?.[messageIndex];
+    const activePathNode = activePathNodeId ? graph?.nodes?.[activePathNodeId] : null;
+    if (activePathNode
+        && activePathNode.sourceIndex === messageIndex
+        && Number(activePathNode.swipeIndex) === swipeIndex
+        && activePathNode.role === getNodeRole(message)) {
+        return activePathNode;
+    }
+    // Legacy/imported graphs can lack structural slots temporarily. Preserve
+    // their existing active-path fallback, but only after every live mapping
+    // source above has been exhausted.
+    return activePathNode ?? null;
 }
 
 function getDepthSiblings(node) {
@@ -2245,6 +2338,7 @@ function getStoredNativeSwipeAction(messageIndex, direction) {
 function refreshLiveSwipeNode(messageIndex) {
     const message = getChat()[messageIndex];
     if (!message || !graph?.nodes) return false;
+    normalizeLiveSwipeState(message);
     const node = getActiveChatNode(messageIndex, message);
     if (!node) return false;
     const variants = getVariantContents(message);

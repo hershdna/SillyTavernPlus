@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -45,6 +45,48 @@ test('branch swipe lock remains active while a generation continues streaming', 
 test('branching leaves native Send and Stop ownership to SillyTavern', () => {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8');
     assert.doesNotMatch(source, /activateSendButtons/);
+});
+
+test('an out-of-range native swipe index is normalized to its visible variant', () => {
+    const api = loadApi();
+    const message = { mes: 'third', swipe_id: 4, swipes: ['first', 'second', 'third'] };
+
+    assert.equal(api.normalizeLiveSwipeState(message), true);
+    assert.equal(message.swipe_id, 2);
+    assert.equal(api.normalizeLiveSwipeState(message), false);
+});
+
+test('live swipe slot overrides a stale active-path selection', () => {
+    const api = loadApi();
+    const parent = node('parent', null, 0, 'Prompt', 'user');
+    const first = node('first', 'parent', 1, 'First reply', 'assistant', 0);
+    const second = node('second', 'parent', 1, 'Second reply', 'assistant', 1);
+    api.setGraph({ nodes: { parent, first, second }, activePath: ['parent', 'second'] });
+    api.setContext({ chat: [
+        { mes: 'Prompt' },
+        { mes: 'First reply', swipe_id: 0, swipes: ['First reply', 'Second reply'] },
+    ] });
+
+    assert.equal(api.getActiveChatNode(1).id, 'first');
+});
+
+test('a stale embedded swipe ID cannot migrate another variant into its slot', () => {
+    const api = loadApi();
+    const stale = node('stale', 'parent', 1, 'Third reply', 'assistant', 2);
+    const graph = { nodes: { stale }, activePath: [] };
+    const message = {
+        mes: 'First reply',
+        swipe_id: 0,
+        swipes: ['First reply', 'Second reply', 'Third reply'],
+        swipe_info: [{ extra: { stplus_branch_node_id: 'stale' } }, {}, {}],
+    };
+    api.setGraph(graph);
+
+    const resolved = api.ensureNode('parent', message, 1, 0, 'First reply', 3);
+
+    assert.notEqual(resolved.id, 'stale');
+    assert.equal(graph.nodes.stale.swipeIndex, 2);
+    assert.equal(resolved.swipeIndex, 0);
 });
 
 function node(id, parentId, sourceIndex, content, role = 'assistant', swipeIndex = 0) {
@@ -447,6 +489,39 @@ test('schema 4 sidecars retain each dormant branch variant during migration', ()
     assert.equal(graph.nodes.first.message.mes, 'first legacy reply');
     assert.equal(graph.nodes.second.message.swipe_id, 1);
     assert.equal(graph.nodes.second.message.mes, 'second legacy reply');
+});
+
+test('canonical records restore a missing meaningful tree swipe node', () => {
+    const api = loadApi();
+    const variants = ['one', 'two', 'three', 'four', 'five'];
+    const graph = {
+        turnRecords: {
+            'turn:root|1|assistant': {
+                base: { name: 'Bot' },
+                variants: variants.map((text, index) => ({ id: `variant-${index}`, text })),
+            },
+        },
+        nodes: Object.fromEntries(variants.slice(0, 3).map((content, swipeIndex) => {
+            const id = `variant-${swipeIndex}`;
+            return [id, {
+                id, parentId: null, sourceIndex: 1, swipeIndex, role: 'assistant',
+                content, turnId: 'turn:root|1|assistant', variantId: id,
+            }];
+        })),
+        activePath: ['variant-2'],
+    };
+
+    api.hydrateGraph(graph);
+
+    assert.deepEqual(
+        Object.values(graph.nodes)
+            .filter((node) => node.turnId === 'turn:root|1|assistant')
+            .map((node) => node.content)
+            .sort(),
+        [...variants].sort(),
+    );
+    assert.equal(graph.nodes['variant-4'].message.swipe_id, 4);
+    assert.equal(graph.nodes['variant-4'].message.mes, 'five');
 });
 
 test('chat metadata fallback keeps only the compact tree index', () => {
