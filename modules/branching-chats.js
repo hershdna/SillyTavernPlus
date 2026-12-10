@@ -1878,6 +1878,28 @@ async function navigateToSwipe(node, scrollAnchor = null, onScrollRestored = nul
     });
 }
 
+function createJumpReplacementMessage(node, liveMessage) {
+    const replacement = clone(node?.message) ?? { mes: node?.content ?? '' };
+    const targetIndex = Number(node?.swipeIndex);
+    const liveSwipes = liveMessage?.swipes;
+    // A sibling node can have been saved before later native swipes were
+    // generated. Its old snapshot is still valid for the selected text, but
+    // must not truncate the current message's complete swipe set when a jump
+    // rebuilds the chat path. Only adopt the live set when the target slot
+    // proves both representations describe the same native swipe.
+    if (Array.isArray(liveSwipes)
+        && Number.isInteger(targetIndex)
+        && targetIndex >= 0
+        && targetIndex < liveSwipes.length
+        && String(liveSwipes[targetIndex] ?? '') === String(node?.content ?? '')) {
+        replacement.swipes = liveSwipes.map((swipe) => String(swipe ?? ''));
+        replacement.swipe_id = targetIndex;
+        if (Array.isArray(liveMessage?.swipe_info)) replacement.swipe_info = clone(liveMessage.swipe_info);
+        replacement.mes = replacement.swipes[targetIndex];
+    }
+    return replacement;
+}
+
 function getSelectedNode() {
     return graph?.nodes?.[selectedNodeId] ?? null;
 }
@@ -1960,7 +1982,7 @@ async function jumpToSelected(nodeId = selectedNodeId, {
         window.dispatchEvent(new CustomEvent('stplus-chat-navigation', {
             detail: { reason: 'branch-jump', chatKey: chatKeyBeforeReload },
         }));
-        const replacement = path.map((node) => clone(node.message) ?? { mes: node.content });
+        const replacement = path.map((node) => createJumpReplacementMessage(node, chat[node.sourceIndex]));
         // Alternate greetings are native first-message swipes in SillyTavern.
         // Preserve that structure even when jumping to a continuation below
         // the greeting, so subsequent replies remain attached to the swipe.

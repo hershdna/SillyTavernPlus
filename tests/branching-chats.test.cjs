@@ -16,7 +16,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, refreshLiveSwipeNode, refreshLiveChatNodes, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, shouldRecoverStoppedGeneration, shouldRestoreSendControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, compactGraph, hydrateGraph, getSidecarName, ensureNode, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, shouldRecoverStoppedGeneration, shouldRestoreSendControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -308,6 +308,32 @@ test('native endpoint right arrow reuses a stored branch sibling before generati
     assert.equal(action.node.id, 'first');
     assert.equal(action.action.type, 'jump');
     assert.equal(action.action.node.id, 'second');
+});
+
+test('jumping left from the last swipe retains later live native swipes', () => {
+    const api = loadApi();
+    const node = {
+        swipeIndex: 1,
+        content: 'Second reply',
+        message: {
+            mes: 'Second reply',
+            swipes: ['First reply', 'Second reply'],
+            swipe_id: 1,
+            swipe_info: [{ extra: {} }, { extra: {} }],
+        },
+    };
+    const liveMessage = {
+        mes: 'Third reply',
+        swipes: ['First reply', 'Second reply', 'Third reply'],
+        swipe_id: 2,
+        swipe_info: [{ extra: {} }, { extra: {} }, { extra: {} }],
+    };
+
+    const replacement = api.createJumpReplacementMessage(node, liveMessage);
+
+    assert.deepEqual(replacement.swipes, ['First reply', 'Second reply', 'Third reply']);
+    assert.equal(replacement.swipe_id, 1);
+    assert.equal(replacement.mes, 'Second reply');
 });
 
 test('jump path follows the longest available continuation from a selected swipe', () => {
