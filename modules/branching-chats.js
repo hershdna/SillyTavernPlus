@@ -2441,6 +2441,12 @@ function handleNativeSwipeClick(event) {
     if (!swipeControl) return;
     const sourceIndex = Number(swipeControl.closest('.mes[mesid]')?.getAttribute('mesid'));
     const direction = swipeControl.matches('.swipe_left') ? 'left' : 'right';
+    // SillyTavern updates the live message and its native swipe array when an
+    // edit is confirmed. The tree is intentionally debounced for ordinary
+    // edits, but a user can swipe before that debounce runs. Refresh it at
+    // the interception boundary so a stored-branch jump is built from the
+    // edited live message, rather than from the stale node snapshot.
+    if (Number.isInteger(sourceIndex)) syncGraph(true);
     const storedSwipe = Number.isInteger(sourceIndex)
         ? getStoredNativeSwipeAction(sourceIndex, direction)
         : null;

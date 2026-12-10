@@ -178,6 +178,34 @@ test('each tree swipe snapshot retains its own edited display metadata', () => {
     assert.equal(edited.message.extra.display_text, 'Edited visible text');
 });
 
+test('refreshing an existing swipe node replaces its stale source snapshot after a native edit', () => {
+    const api = loadApi();
+    const graph = {
+        nodes: {
+            edited: node('edited', 'parent', 2, 'Original reply', 'assistant', 0),
+        },
+        activePath: ['edited'],
+    };
+    api.setGraph(graph);
+    const message = {
+        mes: 'Edited reply',
+        name: 'Bot',
+        swipes: ['Edited reply', 'Other reply'],
+        swipe_id: 0,
+        swipe_info: [
+            { extra: { stplusBranchingNodeId: 'edited' } },
+            { extra: {} },
+        ],
+    };
+
+    const refreshed = api.ensureNode('parent', message, 2, 0, message.swipes[0], 2);
+
+    assert.equal(refreshed.id, 'edited');
+    assert.equal(graph.nodes.edited.content, 'Edited reply');
+    assert.equal(graph.nodes.edited.message.mes, 'Edited reply');
+    assert.equal(graph.nodes.edited.message.swipes[0], 'Edited reply');
+});
+
 test('editing a tree-backed assistant message does not create a native swipe', () => {
     const api = loadApi();
     api.setGraph({
