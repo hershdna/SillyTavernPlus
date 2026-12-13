@@ -31,7 +31,7 @@ test('defined tags activate from flexible bot text without partial tag matches',
     assert.equal(api.filterDescriptionByTags(description, active, tags), [
         'Permanent character information.',
         '',
-        'Trusted ally state.',
+        '- UserRel 2 [Trusted ally state.]',
     ].join('\n'));
 });
 
@@ -47,7 +47,7 @@ test('bracketed blocks accept the documented flexible label syntax', () => {
         'Stage 5',
         '[five]',
     ].join('\n');
-    assert.equal(api.getFilteredDescription(source, '[Stage 1][Stage 2][Stage 3][Stage 4][Stage 5]', tags), 'one\ntwo\nthree\nfour\nfive');
+    assert.equal(api.getFilteredDescription(source, '[Stage 1][Stage 2][Stage 3][Stage 4][Stage 5]', tags), source);
 });
 
 test('range and plus syntax activate the configured inclusive tag range', () => {
@@ -65,8 +65,8 @@ test('range labels select a block for any stage in their configured range', () =
         '**Stage 2+[(optional)\nLate-stage content with [nested brackets].\n]',
         'Stage 0-1 [Early-stage content.]',
     ].join('\n');
-    assert.equal(api.getFilteredDescription(source, '<!-- Stage 1 -->', tags), 'Early-stage content.');
-    assert.equal(api.getFilteredDescription(source, '<!-- Stage 5 -->', tags), '(optional)\nLate-stage content with [nested brackets].');
+    assert.equal(api.getFilteredDescription(source, '<!-- Stage 1 -->', tags), 'Stage 0-1 [Early-stage content.]');
+    assert.equal(api.getFilteredDescription(source, '<!-- Stage 5 -->', tags), '**Stage 2+[(optional)\nLate-stage content with [nested brackets].\n]');
 });
 
 test('untagged text and legacy colon-only headers remain unchanged', () => {
@@ -82,7 +82,7 @@ test('plain, list, and Markdown-emphasized bracket labels match case-insensitive
         '-**Stage 2**: [Included.]',
         'stage 3 [Also pruned.]',
     ].join('\n');
-    assert.equal(api.getFilteredDescription(source, '[Stage 2]', ['Stage 1', 'Stage 2', 'Stage 3']), 'Included.');
+    assert.equal(api.getFilteredDescription(source, '[Stage 2]', ['Stage 1', 'Stage 2', 'Stage 3']), '-**Stage 2**: [Included.]');
 });
 
 test('colon inside bold label markup is recognized', () => {
@@ -93,7 +93,7 @@ test('colon inside bold label markup is recognized', () => {
         '- **Stage 5+:** [Pruned late-stage content.]',
     ].join('\n');
     const tags = ['Stage 0', 'Stage 1', 'Stage 2', 'Stage 3', 'Stage 4', 'Stage 5', 'Stage 6'];
-    assert.equal(api.getFilteredDescription(source, '<!--[Day 29, Stage 1, UserRel 0]-->', tags), 'Included stage one.');
+    assert.equal(api.getFilteredDescription(source, '<!--[Day 29, Stage 1, UserRel 0]-->', tags), '- **Stage 1:** [Included stage one.]');
 });
 
 test('adjacent-tag options include only direct neighbors in the card tag order', () => {
@@ -103,6 +103,11 @@ test('adjacent-tag options include only direct neighbors in the card tag order',
     assert.deepEqual([...expanded], ['Stage 2', 'Stage 1', 'Stage 3']);
     const source = tags.map((tag) => `${tag} [${tag} text.]`).join('\n');
     const result = api.getFilteredDescription(source, '[Stage 2]', tags, { includePreceding: true, includeSucceeding: true });
+    assert.equal(result, [
+        'Stage 1 [Stage 1 text.]',
+        'Stage 2 [Stage 2 text.]',
+        'Stage 3 [Stage 3 text.]',
+    ].join('\n'));
     assert.doesNotMatch(result, /Stage 0 text/);
     assert.match(result, /Stage 1 text/);
     assert.match(result, /Stage 2 text/);

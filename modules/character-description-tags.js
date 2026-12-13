@@ -256,7 +256,10 @@ export function filterDescriptionByTags(description, activeTags, tags) {
     let result = '';
     for (const block of blocks) {
         result += source.slice(cursor, block.start);
-        if (block.tags.some((tag) => selected.has(tag))) result += block.content;
+        // Retained blocks remain self-describing in the outgoing prompt.  The
+        // author-visible label and its brackets are meaningful state markers,
+        // not merely editor syntax, so preserve the exact original source.
+        if (block.tags.some((tag) => selected.has(tag))) result += source.slice(block.start, block.closeIndex + 1);
         cursor = block.closeIndex + 1;
     }
     result += source.slice(cursor);
