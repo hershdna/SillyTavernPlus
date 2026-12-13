@@ -152,6 +152,9 @@ function normalizeHeaderLabel(value) {
         // **Stage 5+[(optional)**. The selector is still the text before [.
         .replace(/^(?:\*{1,3}|_{1,3}|`)+\s*/, '')
         .replace(/\s*(?:\*{1,3}|_{1,3}|`)+$/, '')
+        // Support the common Markdown heading form **Stage 1:** as well as
+        // **Stage 1**:. At this point the display wrapper is gone.
+        .replace(/:\s*$/, '')
         .trim()
         .toLocaleLowerCase();
 }

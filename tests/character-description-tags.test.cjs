@@ -85,6 +85,17 @@ test('plain, list, and Markdown-emphasized bracket labels match case-insensitive
     assert.equal(api.getFilteredDescription(source, '[Stage 2]', ['Stage 1', 'Stage 2', 'Stage 3']), 'Included.');
 });
 
+test('colon inside bold label markup is recognized', () => {
+    const api = loadApi();
+    const source = [
+        '- **Stage 0:** [Included stage zero.]',
+        '- **Stage 1:** [Included stage one.]',
+        '- **Stage 5+:** [Pruned late-stage content.]',
+    ].join('\n');
+    const tags = ['Stage 0', 'Stage 1', 'Stage 2', 'Stage 3', 'Stage 4', 'Stage 5', 'Stage 6'];
+    assert.equal(api.getFilteredDescription(source, '<!--[Day 29, Stage 1, UserRel 0]-->', tags), 'Included stage one.');
+});
+
 test('adjacent-tag options include only direct neighbors in the card tag order', () => {
     const api = loadApi();
     const tags = ['Stage 0', 'Stage 1', 'Stage 2', 'Stage 3'];
