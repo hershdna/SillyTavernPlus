@@ -16,12 +16,11 @@ function loadApi() {
 const description = [
     'Permanent character information.',
     '',
-    '- Stage 0: First state.',
+    '- Stage 0 [First state.]',
     '',
-    '- Stage 1: Second state.',
-    'Still part of Stage 1.',
+    '- Stage 1 [Second state.\nStill part of Stage 1.]',
     '',
-    '- UserRel 2: Trusted ally state.',
+    '- UserRel 2 [Trusted ally state.]',
 ].join('\n');
 
 test('defined tags activate from flexible bot text without partial tag matches', () => {
@@ -32,8 +31,23 @@ test('defined tags activate from flexible bot text without partial tag matches',
     assert.equal(api.filterDescriptionByTags(description, active, tags), [
         'Permanent character information.',
         '',
-        '- UserRel 2: Trusted ally state.',
+        'Trusted ally state.',
     ].join('\n'));
+});
+
+test('bracketed blocks accept the documented flexible label syntax', () => {
+    const api = loadApi();
+    const tags = ['Stage 1', 'Stage 2', 'Stage 3', 'Stage 4', 'Stage 5'];
+    const source = [
+        '- **Stage 1**[one]',
+        'Stage 2 [two]',
+        'Stage 3: [three]',
+        '**Stage 4**',
+        '[four]',
+        'Stage 5',
+        '[five]',
+    ].join('\n');
+    assert.equal(api.getFilteredDescription(source, '[Stage 1][Stage 2][Stage 3][Stage 4][Stage 5]', tags), 'one\ntwo\nthree\nfour\nfive');
 });
 
 test('range and plus syntax activate the configured inclusive tag range', () => {
@@ -44,20 +58,20 @@ test('range and plus syntax activate the configured inclusive tag range', () => 
     assert.deepEqual([...api.findActiveTags('<!-- Stage 0-Stage 1 -->', tags)], ['Stage 0', 'Stage 1']);
 });
 
-test('untagged text and headers for undefined tags remain while inactive defined sections prune', () => {
+test('untagged text and legacy colon-only headers remain unchanged', () => {
     const api = loadApi();
     const source = ['Core.', '- Stage 0: Pruned.', '- Other: Always retained.'].join('\n');
-    assert.equal(api.getFilteredDescription(source, '', ['Stage 0']), 'Core.\n- Other: Always retained.');
+    assert.equal(api.getFilteredDescription(source, '', ['Stage 0']), source);
 });
 
-test('plain, list, and Markdown-emphasized headers match case-insensitively', () => {
+test('plain, list, and Markdown-emphasized bracket labels match case-insensitively', () => {
     const api = loadApi();
     const source = [
-        '- Stage 1: Pruned.',
-        '-**Stage 2**: Included.',
-        'stage 3: Also pruned.',
+        '- Stage 1 [Pruned.]',
+        '-**Stage 2**: [Included.]',
+        'stage 3 [Also pruned.]',
     ].join('\n');
-    assert.equal(api.getFilteredDescription(source, '[Stage 2]', ['Stage 1', 'Stage 2', 'Stage 3']), '-**Stage 2**: Included.');
+    assert.equal(api.getFilteredDescription(source, '[Stage 2]', ['Stage 1', 'Stage 2', 'Stage 3']), 'Included.');
 });
 
 test('adjacent-tag options include only direct neighbors in the card tag order', () => {
@@ -65,7 +79,7 @@ test('adjacent-tag options include only direct neighbors in the card tag order',
     const tags = ['Stage 0', 'Stage 1', 'Stage 2', 'Stage 3'];
     const expanded = api.expandAdjacentTags(new Set(['Stage 2']), tags, { includePreceding: true, includeSucceeding: true });
     assert.deepEqual([...expanded], ['Stage 2', 'Stage 1', 'Stage 3']);
-    const source = tags.map((tag) => `${tag}: ${tag} text.`).join('\n');
+    const source = tags.map((tag) => `${tag} [${tag} text.]`).join('\n');
     const result = api.getFilteredDescription(source, '[Stage 2]', tags, { includePreceding: true, includeSucceeding: true });
     assert.doesNotMatch(result, /Stage 0 text/);
     assert.match(result, /Stage 1 text/);
@@ -107,7 +121,7 @@ test('Chat Completion hook uses the serialized preceding assistant message for a
     assert.doesNotMatch(data.chat[1].content, /Stage 0/);
 });
 
-test('triggered World Info can activate and prune matching tagged sections', () => {
+test('triggered World Info is culled using tags from the latest bot message', () => {
     const api = loadApi();
     const listeners = {};
     api.initialize({
@@ -117,7 +131,34 @@ test('triggered World Info can activate and prune matching tagged sections', () 
         eventTypes: { CHAT_COMPLETION_PROMPT_READY: 'chat-prompt-ready', WORLD_INFO_ACTIVATED: 'world-info-activated' },
         eventSource: { on: (event, callback) => { listeners[event] = callback; } },
     }, { characterDescriptionTagFilterEnabled: true });
-    const worldInfo = '<!-- Stage 1 -->\n- Stage 0: Old lore.\n- Stage 1: Active lore.';
+    const worldInfo = '<!-- Stage 1 -->\n- Stage 0 [Old lore.]\n- Stage 1 [Active lore.]';
+    listeners['world-info-activated']([{ content: worldInfo }]);
+    const data = {
+        chat: [
+            { role: 'system', content: worldInfo },
+            { role: 'system', content: description },
+            { role: 'assistant', content: '<!-- Stage 1 -->' },
+            { role: 'user', content: 'Continue.' },
+        ],
+    };
+    listeners['chat-prompt-ready'](data);
+    assert.match(data.chat[0].content, /Stage 1/);
+    assert.doesNotMatch(data.chat[0].content, /Stage 0/);
+    assert.match(data.chat[1].content, /Stage 1/);
+    assert.doesNotMatch(data.chat[1].content, /Stage 0/);
+});
+
+test('World Info content never activates a tag without it in the latest bot message', () => {
+    const api = loadApi();
+    const listeners = {};
+    api.initialize({
+        chat: [],
+        characterId: 0,
+        characters: [{ data: { extensions: { stplus_character_description_tags: { tags: ['Stage 0', 'Stage 1'], useWorldInfo: true } } } }],
+        eventTypes: { CHAT_COMPLETION_PROMPT_READY: 'chat-prompt-ready', WORLD_INFO_ACTIVATED: 'world-info-activated' },
+        eventSource: { on: (event, callback) => { listeners[event] = callback; } },
+    }, { characterDescriptionTagFilterEnabled: true });
+    const worldInfo = '<!-- Stage 1 -->\n- Stage 0 [Old lore.]\n- Stage 1 [Active lore.]';
     listeners['world-info-activated']([{ content: worldInfo }]);
     const data = {
         chat: [
@@ -128,10 +169,8 @@ test('triggered World Info can activate and prune matching tagged sections', () 
         ],
     };
     listeners['chat-prompt-ready'](data);
-    assert.match(data.chat[0].content, /Stage 1/);
-    assert.doesNotMatch(data.chat[0].content, /Stage 0/);
-    assert.match(data.chat[1].content, /Stage 1/);
-    assert.doesNotMatch(data.chat[1].content, /Stage 0/);
+    assert.doesNotMatch(data.chat[0].content, /Active lore/);
+    assert.doesNotMatch(data.chat[1].content, /Second state/);
 });
 
 test('Text Completion hook filters the outgoing description without changing the card', () => {
