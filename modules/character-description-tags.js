@@ -310,7 +310,7 @@ function handleChatCompletionPrompt(data) {
     descriptionPrompt.content = filterWithActiveTags(descriptionPrompt.content, activeTags, cardSettings.tags);
     if (cardSettings.useWorldInfo && pendingWorldInfoContents.length) {
         for (const prompt of data.chat) {
-            if (prompt === descriptionPrompt || typeof prompt?.content !== 'string') continue;
+            if (typeof prompt?.content !== 'string') continue;
             prompt.content = filterWorldInfoContent(prompt.content, activeTags, cardSettings.tags);
         }
     }
@@ -352,7 +352,12 @@ function findDescriptionPrompt(chat, tags, worldInfoContents = []) {
         // World Info may use the same Tag: headers as the character card, so
         // do not mistake an activated lore entry for the description merely
         // because it appears earlier in the system-message list.
-        if (worldInfoContents.some((content) => content && prompt.content.includes(content))) continue;
+        // A standalone World Info prompt must not be mistaken for the card.
+        // When "Squash system messages" is enabled, however, the same prompt
+        // legitimately contains both World Info and the character description.
+        // In that case it must remain eligible so its tagged card blocks can
+        // still be replaced in the final API payload.
+        if (worldInfoContents.some((content) => content && prompt.content.trim() === content.trim())) continue;
         const matchedTags = new Set(findTaggedBlocks(prompt.content, tags).flatMap((block) => block.tags));
         if (matchedTags.size > bestScore) {
             bestPrompt = prompt;

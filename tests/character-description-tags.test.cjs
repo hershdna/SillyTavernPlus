@@ -170,6 +170,33 @@ test('triggered World Info is culled using tags from the latest bot message', ()
     assert.doesNotMatch(data.chat[1].content, /Stage 0/);
 });
 
+test('squashed system prompts filter both the embedded card and World Info', () => {
+    const api = loadApi();
+    const listeners = {};
+    api.initialize({
+        chat: [],
+        characterId: 0,
+        characters: [{ data: { extensions: { stplus_character_description_tags: { tags: ['Stage 0', 'Stage 1'], useWorldInfo: true } } } }],
+        eventTypes: { CHAT_COMPLETION_PROMPT_READY: 'chat-prompt-ready', WORLD_INFO_ACTIVATED: 'world-info-activated' },
+        eventSource: { on: (event, callback) => { listeners[event] = callback; } },
+    }, { characterDescriptionTagFilterEnabled: true });
+    const worldInfo = 'Stage 0 [Old lore.]\nStage 1 [Active lore.]';
+    listeners['world-info-activated']([{ content: worldInfo }]);
+    const data = {
+        chat: [
+            { role: 'system', content: `Main prompt.\n\n${worldInfo}\n\n${description}` },
+            { role: 'assistant', content: '<!-- Stage 1 -->' },
+            { role: 'user', content: 'Continue.' },
+        ],
+    };
+    listeners['chat-prompt-ready'](data);
+    assert.match(data.chat[0].content, /Main prompt/);
+    assert.match(data.chat[0].content, /Active lore/);
+    assert.doesNotMatch(data.chat[0].content, /Old lore/);
+    assert.match(data.chat[0].content, /Second state/);
+    assert.doesNotMatch(data.chat[0].content, /First state/);
+});
+
 test('World Info content never activates a tag without it in the latest bot message', () => {
     const api = loadApi();
     const listeners = {};
