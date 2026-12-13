@@ -148,18 +148,47 @@ export function findActiveTags(message, tags) {
 function normalizeHeaderLabel(value) {
     return String(value ?? '')
         .trim()
+        // Allow display Markdown to cross the control delimiter, e.g.
+        // **Stage 5+[(optional)**. The selector is still the text before [.
         .replace(/^(?:\*{1,3}|_{1,3}|`)+\s*/, '')
         .replace(/\s*(?:\*{1,3}|_{1,3}|`)+$/, '')
         .trim()
         .toLocaleLowerCase();
 }
 
-function getTagFromLabel(value, tags) {
+function getTagsFromLabel(value, tags) {
     const label = normalizeHeaderLabel(String(value ?? '')
         .trim()
         .replace(/^(?:[-+]\s*)/, '')
         .replace(/:\s*$/, ''));
-    return normalizeTags(tags).find((candidate) => normalizeHeaderLabel(candidate) === label) ?? null;
+    const definedTags = normalizeTags(tags);
+    const exactIndex = definedTags.findIndex((candidate) => normalizeHeaderLabel(candidate) === label);
+    if (exactIndex >= 0) return [definedTags[exactIndex]];
+
+    if (label.endsWith('+')) {
+        const baseLabel = label.slice(0, -1).trim();
+        const baseIndex = definedTags.findIndex((candidate) => normalizeHeaderLabel(candidate) === baseLabel);
+        if (baseIndex >= 0) return definedTags.slice(baseIndex);
+    }
+
+    for (let index = 0; index < definedTags.length - 1; index++) {
+        const startTag = definedTags[index];
+        const startLabel = normalizeHeaderLabel(startTag);
+        if (!label.startsWith(`${startLabel}-`)) continue;
+        const rangeEnd = label.slice(startLabel.length + 1).trim();
+        const startNumber = startTag.match(/^(.*?)(\d+)\s*$/u);
+        for (let endIndex = index + 1; endIndex < definedTags.length; endIndex++) {
+            const endTag = definedTags[endIndex];
+            const endNumber = endTag.match(/^(.*?)(\d+)\s*$/u);
+            const matchesFullTag = normalizeHeaderLabel(endTag) === rangeEnd;
+            const matchesShortNumber = startNumber && endNumber
+                && normalizeHeaderLabel(startNumber[1]) === normalizeHeaderLabel(endNumber[1])
+                && endNumber[2] === rangeEnd;
+            if (matchesFullTag || matchesShortNumber) return definedTags.slice(index, endIndex + 1);
+        }
+    }
+
+    return [];
 }
 
 function findMatchingBracket(source, openIndex) {
@@ -188,13 +217,13 @@ function findTaggedBlocks(content, tags) {
     const blocks = [];
     for (let openIndex = source.indexOf('['); openIndex >= 0;) {
         const labelInfo = getTagBlockLabel(source, openIndex);
-        const tag = labelInfo ? getTagFromLabel(labelInfo.label, tags) : null;
-        const closeIndex = tag ? findMatchingBracket(source, openIndex) : -1;
-        if (!tag || closeIndex < 0) {
+        const blockTags = labelInfo ? getTagsFromLabel(labelInfo.label, tags) : [];
+        const closeIndex = blockTags.length ? findMatchingBracket(source, openIndex) : -1;
+        if (!blockTags.length || closeIndex < 0) {
             openIndex = source.indexOf('[', openIndex + 1);
             continue;
         }
-        blocks.push({ tag, start: labelInfo.start, openIndex, closeIndex, content: source.slice(openIndex + 1, closeIndex) });
+        blocks.push({ tags: blockTags, start: labelInfo.start, openIndex, closeIndex, content: source.slice(openIndex + 1, closeIndex) });
         openIndex = source.indexOf('[', closeIndex + 1);
     }
     return blocks;
@@ -224,7 +253,7 @@ export function filterDescriptionByTags(description, activeTags, tags) {
     let result = '';
     for (const block of blocks) {
         result += source.slice(cursor, block.start);
-        if (selected.has(block.tag)) result += block.content;
+        if (block.tags.some((tag) => selected.has(tag))) result += block.content;
         cursor = block.closeIndex + 1;
     }
     result += source.slice(cursor);
@@ -321,7 +350,7 @@ function findDescriptionPrompt(chat, tags, worldInfoContents = []) {
         // do not mistake an activated lore entry for the description merely
         // because it appears earlier in the system-message list.
         if (worldInfoContents.some((content) => content && prompt.content.includes(content))) continue;
-        const matchedTags = new Set(findTaggedBlocks(prompt.content, tags).map((block) => block.tag));
+        const matchedTags = new Set(findTaggedBlocks(prompt.content, tags).flatMap((block) => block.tags));
         if (matchedTags.size > bestScore) {
             bestPrompt = prompt;
             bestScore = matchedTags.size;
@@ -338,7 +367,7 @@ function createControl() {
     const heading = document.createElement('strong');
     heading.textContent = 'Description tags';
     const help = document.createElement('small');
-    help.textContent = 'Per card. Use Tag [content] blocks; only active block contents are sent. Labels may be plain, list-style, Markdown-bold, colon-separated, or on the previous line. Ranges: Stage 0-3 and Stage 0+.';
+    help.textContent = 'Per card. Use Tag [content] blocks; only active block contents are sent. Labels may be plain, list-style, Markdown-bold, colon-separated, or on the previous line. Ranges work in triggers and labels: Stage 0-3 and Stage 0+.';
     const input = document.createElement('textarea');
     input.id = 'stplus-character-description-tag-list';
     input.rows = 3;

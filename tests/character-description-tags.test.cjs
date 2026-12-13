@@ -58,6 +58,17 @@ test('range and plus syntax activate the configured inclusive tag range', () => 
     assert.deepEqual([...api.findActiveTags('<!-- Stage 0-Stage 1 -->', tags)], ['Stage 0', 'Stage 1']);
 });
 
+test('range labels select a block for any stage in their configured range', () => {
+    const api = loadApi();
+    const tags = ['Stage 0', 'Stage 1', 'Stage 2', 'Stage 3', 'Stage 4', 'Stage 5', 'Stage 6'];
+    const source = [
+        '**Stage 2+[(optional)\nLate-stage content with [nested brackets].\n]',
+        'Stage 0-1 [Early-stage content.]',
+    ].join('\n');
+    assert.equal(api.getFilteredDescription(source, '<!-- Stage 1 -->', tags), 'Early-stage content.');
+    assert.equal(api.getFilteredDescription(source, '<!-- Stage 5 -->', tags), '(optional)\nLate-stage content with [nested brackets].');
+});
+
 test('untagged text and legacy colon-only headers remain unchanged', () => {
     const api = loadApi();
     const source = ['Core.', '- Stage 0: Pruned.', '- Other: Always retained.'].join('\n');
