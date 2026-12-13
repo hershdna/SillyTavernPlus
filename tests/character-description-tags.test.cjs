@@ -36,6 +36,14 @@ test('defined tags activate from flexible bot text without partial tag matches',
     ].join('\n'));
 });
 
+test('range and plus syntax activate the configured inclusive tag range', () => {
+    const api = loadApi();
+    const tags = ['Stage 0', 'Stage 1', 'Stage 2', 'Stage 3', 'Stage 4', 'Stage 5'];
+    assert.deepEqual([...api.findActiveTags('<!-- Stage 0-3 -->', tags)], ['Stage 0', 'Stage 1', 'Stage 2', 'Stage 3']);
+    assert.deepEqual([...api.findActiveTags('<!-- Stage 2+ -->', tags)], ['Stage 2', 'Stage 3', 'Stage 4', 'Stage 5']);
+    assert.deepEqual([...api.findActiveTags('<!-- Stage 0-Stage 1 -->', tags)], ['Stage 0', 'Stage 1']);
+});
+
 test('untagged text and headers for undefined tags remain while inactive defined sections prune', () => {
     const api = loadApi();
     const source = ['Core.', '- Stage 0: Pruned.', '- Other: Always retained.'].join('\n');
@@ -79,6 +87,7 @@ test('Chat Completion hook uses the serialized preceding assistant message for a
         eventTypes: {
             CHAT_COMPLETION_PROMPT_READY: 'chat-prompt-ready',
             GENERATE_BEFORE_COMBINE_PROMPTS: 'text-prompt-ready',
+            WORLD_INFO_ACTIVATED: 'world-info-activated',
         },
         eventSource: { on: (event, callback) => { listeners[event] = callback; } },
     }, {
@@ -94,6 +103,33 @@ test('Chat Completion hook uses the serialized preceding assistant message for a
     };
     listeners['chat-prompt-ready'](data);
     assert.equal(data.chat[0].content, 'Other system prompt.');
+    assert.match(data.chat[1].content, /Stage 1/);
+    assert.doesNotMatch(data.chat[1].content, /Stage 0/);
+});
+
+test('triggered World Info can activate and prune matching tagged sections', () => {
+    const api = loadApi();
+    const listeners = {};
+    api.initialize({
+        chat: [],
+        characterId: 0,
+        characters: [{ data: { extensions: { stplus_character_description_tags: { tags: ['Stage 0', 'Stage 1'], useWorldInfo: true } } } }],
+        eventTypes: { CHAT_COMPLETION_PROMPT_READY: 'chat-prompt-ready', WORLD_INFO_ACTIVATED: 'world-info-activated' },
+        eventSource: { on: (event, callback) => { listeners[event] = callback; } },
+    }, { characterDescriptionTagFilterEnabled: true });
+    const worldInfo = '<!-- Stage 1 -->\n- Stage 0: Old lore.\n- Stage 1: Active lore.';
+    listeners['world-info-activated']([{ content: worldInfo }]);
+    const data = {
+        chat: [
+            { role: 'system', content: worldInfo },
+            { role: 'system', content: description },
+            { role: 'assistant', content: 'No stage marker in this reply.' },
+            { role: 'user', content: 'Continue.' },
+        ],
+    };
+    listeners['chat-prompt-ready'](data);
+    assert.match(data.chat[0].content, /Stage 1/);
+    assert.doesNotMatch(data.chat[0].content, /Stage 0/);
     assert.match(data.chat[1].content, /Stage 1/);
     assert.doesNotMatch(data.chat[1].content, /Stage 0/);
 });

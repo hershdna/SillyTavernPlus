@@ -8,6 +8,7 @@ let settings = null;
 let listenerBound = false;
 let cardWriteInFlight = null;
 let pendingCardWrite = null;
+let pendingWorldInfoContents = [];
 
 export function normalizeTags(tags) {
     const values = Array.isArray(tags) ? tags : String(tags ?? '').split(/[\n,]/);
@@ -45,6 +46,7 @@ function normalizeCardSettings(value) {
         tags: normalizeTags(source.tags),
         includePreceding: source.includePreceding === true,
         includeSucceeding: source.includeSucceeding === true,
+        useWorldInfo: source.useWorldInfo === true,
     };
 }
 
@@ -107,14 +109,38 @@ function getLatestBotMessageText(promptChat = []) {
 
 export function findActiveTags(message, tags) {
     const source = String(message ?? '');
+    const definedTags = normalizeTags(tags);
     const active = new Set();
-    for (const tag of normalizeTags(tags)) {
+    for (const tag of definedTags) {
         // Tags may appear in normal prose or in a generated comment block.
         // Bound the match so a shorter tag ("Stage 1") cannot match the start
         // of another defined state ("Stage 10").
         const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const pattern = new RegExp(`(^|[^\\p{L}\\p{N}_])${escapedTag}(?=$|[^\\p{L}\\p{N}_])`, 'iu');
         if (pattern.test(source)) active.add(tag);
+    }
+    for (const [startIndex, startTag] of definedTags.entries()) {
+        const escapedStart = startTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const prefix = `(^|[^\\p{L}\\p{N}_])${escapedStart}\\s*`;
+        if (new RegExp(`${prefix}\\+(?=$|[^\\p{L}\\p{N}_])`, 'iu').test(source)) {
+            definedTags.slice(startIndex).forEach((tag) => active.add(tag));
+        }
+        for (let endIndex = startIndex + 1; endIndex < definedTags.length; endIndex++) {
+            const endTag = definedTags[endIndex];
+            const candidates = [endTag];
+            const startNumber = startTag.match(/^(.*?)(\d+)\s*$/u);
+            const endNumber = endTag.match(/^(.*?)(\d+)\s*$/u);
+            if (startNumber && endNumber && startNumber[1].trim().toLocaleLowerCase() === endNumber[1].trim().toLocaleLowerCase()) {
+                candidates.push(endNumber[2]);
+            }
+            const rangeEnd = candidates
+                .sort((a, b) => b.length - a.length)
+                .map((candidate) => candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+                .join('|');
+            if (new RegExp(`${prefix}-\\s*(?:${rangeEnd})(?=$|[^\\p{L}\\p{N}_])`, 'iu').test(source)) {
+                definedTags.slice(startIndex, endIndex + 1).forEach((tag) => active.add(tag));
+            }
+        }
     }
     return active;
 }
@@ -186,13 +212,74 @@ export function getFilteredDescription(description, latestMessage, tags, options
     return filterDescriptionByTags(description, activeTags, definedTags);
 }
 
+function getActiveWorldInfoText() {
+    return pendingWorldInfoContents
+        .map((content) => getWorldInfoTriggerText(content, getDefinedTags()))
+        .join('\n');
+}
+
+function getWorldInfoTriggerText(content, tags) {
+    // A tagged World Info section must not activate itself merely because its
+    // own `Tag:` heading is present. Keep only untagged text (such as a
+    // marker comment) as the trigger source; then apply the final active set
+    // to both the card description and the World Info section contents.
+    const lines = [];
+    let insideDefinedTag = false;
+    for (const line of String(content ?? '').split(/\r?\n/)) {
+        const header = getHeaderInfo(line, tags);
+        if (header.isHeader) {
+            insideDefinedTag = Boolean(header.tag);
+            if (!insideDefinedTag) lines.push(line);
+        } else if (!insideDefinedTag) {
+            lines.push(line);
+        }
+    }
+    return lines.join('\n');
+}
+
+function getActiveTagsForGeneration(botMessage, worldInfoText, tags, options) {
+    return expandAdjacentTags(findActiveTags(`${botMessage}\n${worldInfoText}`, tags), tags, options);
+}
+
+function filterWithActiveTags(content, activeTags, tags) {
+    return filterDescriptionByTags(content, activeTags, tags);
+}
+
+function filterWorldInfoContent(content, activeTags, tags) {
+    let filtered = String(content ?? '');
+    for (const worldInfoContent of pendingWorldInfoContents) {
+        if (!worldInfoContent || !filtered.includes(worldInfoContent)) continue;
+        filtered = filtered.replaceAll(worldInfoContent, filterWithActiveTags(worldInfoContent, activeTags, tags));
+    }
+    return filtered;
+}
+
+function consumeWorldInfoEntries(entries) {
+    pendingWorldInfoContents = Array.isArray(entries)
+        ? entries.map((entry) => String(entry?.content ?? '').trim()).filter(Boolean)
+        : [];
+}
+
+function clearPendingWorldInfo() {
+    pendingWorldInfoContents = [];
+}
+
 function handleChatCompletionPrompt(data) {
     if (!isEnabled() || !Array.isArray(data?.chat)) return;
     const cardSettings = getCardSettings();
     if (!cardSettings.tags.length) return;
-    const descriptionPrompt = findDescriptionPrompt(data.chat, cardSettings.tags);
+    const descriptionPrompt = findDescriptionPrompt(data.chat, cardSettings.tags, cardSettings.useWorldInfo ? pendingWorldInfoContents : []);
     if (!descriptionPrompt) return;
-    descriptionPrompt.content = getFilteredDescription(descriptionPrompt.content, getLatestBotMessageText(data.chat), cardSettings.tags, cardSettings);
+    const worldInfoText = cardSettings.useWorldInfo ? getActiveWorldInfoText() : '';
+    const activeTags = getActiveTagsForGeneration(getLatestBotMessageText(data.chat), worldInfoText, cardSettings.tags, cardSettings);
+    descriptionPrompt.content = filterWithActiveTags(descriptionPrompt.content, activeTags, cardSettings.tags);
+    if (cardSettings.useWorldInfo && pendingWorldInfoContents.length) {
+        for (const prompt of data.chat) {
+            if (prompt === descriptionPrompt || typeof prompt?.content !== 'string') continue;
+            prompt.content = filterWorldInfoContent(prompt.content, activeTags, cardSettings.tags);
+        }
+    }
+    clearPendingWorldInfo();
 }
 
 function handleTextCompletionPrompt(data) {
@@ -203,10 +290,20 @@ function handleTextCompletionPrompt(data) {
     if (!isEnabled() || typeof data?.description !== 'string') return;
     const cardSettings = getCardSettings();
     if (!cardSettings.tags.length) return;
-    data.description = getFilteredDescription(data.description, getLatestBotMessageText(), cardSettings.tags, cardSettings);
+    const worldInfoText = cardSettings.useWorldInfo
+        ? [getActiveWorldInfoText(), getWorldInfoTriggerText(data.worldInfoBefore, cardSettings.tags), getWorldInfoTriggerText(data.worldInfoAfter, cardSettings.tags)].filter(Boolean).join('\n')
+        : '';
+    const activeTags = getActiveTagsForGeneration(getLatestBotMessageText(), worldInfoText, cardSettings.tags, cardSettings);
+    data.description = filterWithActiveTags(data.description, activeTags, cardSettings.tags);
+    if (cardSettings.useWorldInfo && pendingWorldInfoContents.length) {
+        for (const key of ['worldInfoBefore', 'worldInfoAfter', 'generatedPromptCache', 'mesExmString', 'beforeScenarioAnchor', 'afterScenarioAnchor', 'storyString']) {
+            if (typeof data[key] === 'string') data[key] = filterWorldInfoContent(data[key], activeTags, cardSettings.tags);
+        }
+    }
+    clearPendingWorldInfo();
 }
 
-function findDescriptionPrompt(chat, tags) {
+function findDescriptionPrompt(chat, tags, worldInfoContents = []) {
     // Prompt identifiers exist before ChatCompletion#getChat(), but SillyTavern
     // intentionally removes them from the public prompt-ready payload.
     const identified = chat.find((prompt) => prompt?.identifier === 'charDescription' && typeof prompt.content === 'string');
@@ -219,6 +316,11 @@ function findDescriptionPrompt(chat, tags) {
     let bestScore = 0;
     for (const prompt of chat) {
         if (prompt?.role !== 'system' || typeof prompt.content !== 'string') continue;
+        // Prompt-ready Chat Completion payloads omit native identifiers. Active
+        // World Info may use the same Tag: headers as the character card, so
+        // do not mistake an activated lore entry for the description merely
+        // because it appears earlier in the system-message list.
+        if (worldInfoContents.some((content) => content && prompt.content.includes(content))) continue;
         const matchedTags = new Set();
         for (const line of prompt.content.split(/\r?\n/)) {
             const header = getHeaderInfo(line, tags);
@@ -240,7 +342,7 @@ function createControl() {
     const heading = document.createElement('strong');
     heading.textContent = 'Description tags';
     const help = document.createElement('small');
-    help.textContent = 'Per card. One tag per line. Tags found in the latest bot message activate matching Tag: sections.';
+    help.textContent = 'Per card. One tag per line. Latest bot-message tags activate matching Tag: sections. Ranges: Stage 0-3 and Stage 0+. World Info uses markers outside its Tag: sections.';
     const input = document.createElement('textarea');
     input.id = 'stplus-character-description-tag-list';
     input.rows = 3;
@@ -249,7 +351,8 @@ function createControl() {
     options.className = 'stplus-character-description-tag-options flex-container';
     const preceding = createOption('stplus-character-description-tag-preceding', 'Include preceding tag', 'includePreceding');
     const succeeding = createOption('stplus-character-description-tag-succeeding', 'Include succeeding tag', 'includeSucceeding');
-    options.append(preceding, succeeding);
+    const worldInfo = createOption('stplus-character-description-tag-world-info', 'Use triggered World Info as tags and filter its tagged sections', 'useWorldInfo');
+    options.append(preceding, succeeding, worldInfo);
     input.addEventListener('input', () => updateCurrentCardSettings({ tags: normalizeTags(input.value) }));
     panel.append(heading, help, input, options);
     return panel;
@@ -287,9 +390,11 @@ function refreshControl() {
     const input = panel.querySelector('#stplus-character-description-tag-list');
     const preceding = panel.querySelector('#stplus-character-description-tag-preceding');
     const succeeding = panel.querySelector('#stplus-character-description-tag-succeeding');
+    const worldInfo = panel.querySelector('#stplus-character-description-tag-world-info');
     if (input instanceof HTMLTextAreaElement && document.activeElement !== input) input.value = cardSettings.tags.join('\n');
     if (preceding instanceof HTMLInputElement) preceding.checked = cardSettings.includePreceding;
     if (succeeding instanceof HTMLInputElement) succeeding.checked = cardSettings.includeSucceeding;
+    if (worldInfo instanceof HTMLInputElement) worldInfo.checked = cardSettings.useWorldInfo;
 }
 
 export function initialize(stContext, stSettings) {
@@ -299,8 +404,12 @@ export function initialize(stContext, stSettings) {
     if (!context?.eventSource?.on) return;
     const chatEvent = context?.eventTypes?.CHAT_COMPLETION_PROMPT_READY;
     const textEvent = context?.eventTypes?.GENERATE_BEFORE_COMBINE_PROMPTS;
+    const worldInfoEvent = context?.eventTypes?.WORLD_INFO_ACTIVATED;
+    const generationStartedEvent = context?.eventTypes?.GENERATION_STARTED;
     if (chatEvent) context.eventSource.on(chatEvent, handleChatCompletionPrompt);
     if (textEvent) context.eventSource.on(textEvent, handleTextCompletionPrompt);
+    if (worldInfoEvent) context.eventSource.on(worldInfoEvent, consumeWorldInfoEntries);
+    if (generationStartedEvent) context.eventSource.on(generationStartedEvent, clearPendingWorldInfo);
     listenerBound = true;
     if (typeof document !== 'undefined') refreshControl();
 }
