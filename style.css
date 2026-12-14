@@ -1200,6 +1200,16 @@ body[data-generating="true"] .stplus-branch-swipe-controls {
     grid-column: 1 / -1;
 }
 
+.stplus-chat-history-field.is-disabled,
+.stplus-chat-history-inject-toggle.is-disabled {
+    opacity: 0.5;
+}
+
+.stplus-chat-history-field.is-disabled label,
+.stplus-chat-history-inject-toggle.is-disabled {
+    cursor: not-allowed;
+}
+
 .stplus-chat-history-stale {
     padding: 8px;
     color: var(--SmartThemeEmColor, #ffb38a);

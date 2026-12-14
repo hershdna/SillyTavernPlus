@@ -43,6 +43,10 @@ function getPromptManager() {
     return promptManager?.serviceSettings ? promptManager : null;
 }
 
+function usesPromptManager() {
+    return Boolean(getPromptManager()?.activeCharacter);
+}
+
 function installDynamicPromptSaveGuard(manager) {
     if (manager.__stplusChatEventsSaveGuard || typeof manager.saveServiceSettings !== 'function') return;
     const saveServiceSettings = manager.saveServiceSettings.bind(manager);
@@ -843,6 +847,23 @@ function render() {
     if (depth instanceof HTMLInputElement && document.activeElement !== depth) depth.value = String(settings?.chatHistoryInjectionDepth ?? 4);
     const inject = panel.querySelector('.stplus-chat-history-inject');
     if (inject instanceof HTMLInputElement) inject.checked = settings?.chatHistoryAutoInjectEnabled !== false;
+    const presetManaged = usesPromptManager();
+    const depthField = depth?.closest?.('.stplus-chat-history-field');
+    if (depth instanceof HTMLInputElement) {
+        depth.disabled = presetManaged;
+        depth.title = presetManaged
+            ? 'Chat Completion placement is controlled by the Chat Events Prompt Manager row.'
+            : '';
+    }
+    depthField?.classList?.toggle('is-disabled', presetManaged);
+    const injectLabel = inject?.closest?.('.stplus-chat-history-inject-toggle');
+    if (inject instanceof HTMLInputElement) {
+        inject.disabled = presetManaged;
+        inject.title = presetManaged
+            ? 'Chat Completion enablement is controlled by the Chat Events Prompt Manager toggle.'
+            : '';
+    }
+    injectLabel?.classList?.toggle('is-disabled', presetManaged);
     renderHistoryProfileSelect();
 }
 
@@ -1117,10 +1138,11 @@ function injectCurrentSummary(chat) {
         if (chat[index]?.extra?.[INJECTION_MARKER] === true) chat.splice(index, 1);
     }
     const live = getLiveContext();
+    const presetManaged = usesPromptManager();
     // Native IN_CHAT (1), SYSTEM (0) prompt injection is handled by both the
     // text-completion and chat-completion builders without altering chat rows.
     const setPrompt = (text, depth = 0) => live?.setExtensionPrompt?.(PROMPT_KEY, text, 1, depth, false, 0);
-    if (!settings?.chatHistoryEnabled || settings.chatHistoryAutoInjectEnabled === false) {
+    if (!settings?.chatHistoryEnabled || (!presetManaged && settings.chatHistoryAutoInjectEnabled === false)) {
         syncChatEventsPrompt('');
         setPrompt('');
         return;
@@ -1142,6 +1164,6 @@ function injectCurrentSummary(chat) {
     // Chat Completion gets a first-class Prompt Manager row. Its native
     // enabled state and order decide placement; Text Completion keeps the
     // existing extension-prompt depth fallback.
-    if (syncChatEventsPrompt(content)) setPrompt('');
+    if (presetManaged && syncChatEventsPrompt(content)) setPrompt('');
     else setPrompt(content, depth);
 }

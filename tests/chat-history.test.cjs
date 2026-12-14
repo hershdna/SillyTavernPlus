@@ -257,6 +257,27 @@ test('Chat Events registers as a reorderable native Prompt Manager entry', async
     assert.equal(prompt.content, 'Chat Events:\nSaved summary.');
 });
 
+test('Chat Completion uses the native Chat Events toggle instead of the legacy injection setting', async () => {
+    const prompts = [];
+    const order = [];
+    const manager = {
+        serviceSettings: { prompts },
+        activeCharacter: { id: 100001 },
+        getPromptById: (identifier) => prompts.find((prompt) => prompt.identifier === identifier) ?? null,
+        addPrompt: (prompt, identifier) => prompts.push({ identifier, enabled: false, marker: false, ...prompt }),
+        appendPrompt: (prompt) => order.unshift({ identifier: prompt.identifier, enabled: false }),
+        getPromptOrderForCharacter: () => order,
+        saveServiceSettings: async () => {},
+        render: () => {},
+    };
+    const f = fixture(manager);
+    vm.runInContext('settings.chatHistoryAutoInjectEnabled = false;', f.sandbox);
+    await f.edit('Saved summary');
+    f.api.injectCurrentSummary();
+    assert.equal(manager.getPromptById('stplusChatEvents').content, 'Chat Events:\nSaved summary');
+    assert.equal(f.prompts.stplus_chat_history.value, '');
+});
+
 test('injection rejects stale sources and clears after switching chats', async () => {
     const f = fixture(); await f.edit('Summary');
     f.chat[0].mes = 'Different event';
