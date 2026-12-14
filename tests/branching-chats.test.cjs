@@ -429,6 +429,37 @@ test('jumping left from the last swipe retains later live native swipes', () => 
     assert.equal(replacement.mes, 'Second reply');
 });
 
+test('branch reconstruction restores selected swipe formatting metadata', () => {
+    const api = loadApi();
+    const turnId = 'turn:root|1|assistant';
+    const node = {
+        id: 'formatted', parentId: 'root', sourceIndex: 1, swipeIndex: 1,
+        role: 'assistant', content: '**Formatted reply**', turnId, variantId: 'formatted',
+    };
+    const graph = {
+        nodes: { formatted: node },
+        activePath: ['formatted'],
+        turnRecords: {
+            [turnId]: {
+                base: { name: 'Bot', extra: { display_text: 'stale plain text', preserved: true } },
+                variants: [
+                    { id: 'plain', text: 'Plain reply', swipeInfo: { extra: { display_text: 'Plain reply' } } },
+                    { id: 'formatted', text: '**Formatted reply**', swipeInfo: { extra: { display_text: '<strong>Formatted reply</strong>' } } },
+                ],
+            },
+        },
+    };
+    api.setGraph(graph);
+
+    const replacement = api.createJumpReplacementMessage(node, null);
+    assert.equal(replacement.mes, '**Formatted reply**');
+    assert.equal(replacement.extra.display_text, '<strong>Formatted reply</strong>');
+    assert.equal(replacement.extra.preserved, true);
+
+    api.hydrateGraph(graph);
+    assert.equal(graph.nodes.formatted.message.extra.display_text, '<strong>Formatted reply</strong>');
+});
+
 test('jump path follows the longest available continuation from a selected swipe', () => {
     const api = loadApi();
     const root = node('root', null, 0, 'A', 'user');

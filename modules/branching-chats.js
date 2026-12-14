@@ -1064,6 +1064,7 @@ function hydrateGraph(targetGraph) {
             node.content = message.swipes[variantIndex] ?? String(node.content ?? '');
         }
         message.mes = String(node.content ?? message.mes ?? '');
+        restoreActiveSwipeDisplayMetadata(message);
         node.message = message;
     });
     ensureTurnRecordNodes(targetGraph);
@@ -1243,6 +1244,22 @@ function getActiveSwipeIndex(message) {
     const current = String(message?.mes ?? '');
     const matching = message.swipes.findIndex((swipe) => String(swipe) === current);
     return matching >= 0 ? matching : 0;
+}
+
+// SillyTavern keeps per-swipe render overrides (including display_text) in
+// swipe_info, while the renderer reads the active override from message.extra.
+// Reconstructed branch messages must promote the selected slot's metadata
+// before rendering, otherwise a jump can show an old or blank override.
+function restoreActiveSwipeDisplayMetadata(message) {
+    if (!message || typeof message !== 'object') return message;
+    const swipeIndex = getActiveSwipeIndex(message);
+    const swipeExtra = message?.swipe_info?.[swipeIndex]?.extra;
+    if (!swipeExtra || typeof swipeExtra !== 'object') return message;
+    message.extra = {
+        ...(message.extra && typeof message.extra === 'object' ? message.extra : {}),
+        ...clone(swipeExtra),
+    };
+    return message;
 }
 
 // Native stopped/failed generations can advance swipe_id before a matching
@@ -2108,7 +2125,7 @@ function createJumpReplacementMessage(node, liveMessage) {
         const swipeInfo = record.variants.map((variant) => variant?.swipeInfo);
         if (swipeInfo.some((value) => value !== undefined)) replacement.swipe_info = clone(swipeInfo);
         replacement.mes = replacement.swipes[replacement.swipe_id] ?? String(node?.content ?? '');
-        return replacement;
+        return restoreActiveSwipeDisplayMetadata(replacement);
     }
     // Legacy recovery only: canonical records are populated before navigation.
     const replacement = clone(node?.message) ?? clone(liveMessage) ?? { mes: node?.content ?? '' };
@@ -2122,10 +2139,10 @@ function createJumpReplacementMessage(node, liveMessage) {
         replacement.swipe_id = targetIndex;
         if (Array.isArray(liveMessage.swipe_info)) replacement.swipe_info = clone(liveMessage.swipe_info);
         replacement.mes = replacement.swipes[targetIndex];
-        return replacement;
+        return restoreActiveSwipeDisplayMetadata(replacement);
     }
     replacement.mes = String(node?.content ?? replacement.mes ?? '');
-    return replacement;
+    return restoreActiveSwipeDisplayMetadata(replacement);
 }
 
 function getSelectedNode() {
@@ -2304,7 +2321,7 @@ function createGreetingSwipeMessage(node, currentFirstMessage = null) {
         });
     }
     message.swipe_info = message.swipe_info.slice(0, swipes.length);
-    return message;
+    return restoreActiveSwipeDisplayMetadata(message);
 }
 
 function getExportPath() {
