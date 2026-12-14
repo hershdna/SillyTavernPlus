@@ -17,7 +17,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     chatHistoryEnabled: true,
     chatHistoryAutoInjectEnabled: true,
     chatHistoryPrompt: 'Write a concise bullet list of only the important events, decisions, facts, relationships, and unresolved threads. Do not include filler or commentary about the summary itself.',
-    chatHistoryInjectionHeader: 'Chat history summary:',
+    chatHistoryInjectionHeader: 'Chat Events:',
     chatHistoryInjectionDepth: 4,
     chatHistoryConnectionProfileId: null,
     reasoningScanEnabled: false,
@@ -69,7 +69,7 @@ export function initializeSettings(stContext) {
             ? saved.chatHistoryPrompt
             : DEFAULT_SETTINGS.chatHistoryPrompt,
         chatHistoryInjectionHeader: typeof saved.chatHistoryInjectionHeader === 'string'
-            ? saved.chatHistoryInjectionHeader
+            ? (saved.chatHistoryInjectionHeader === 'Chat history summary:' ? DEFAULT_SETTINGS.chatHistoryInjectionHeader : saved.chatHistoryInjectionHeader)
             : DEFAULT_SETTINGS.chatHistoryInjectionHeader,
         chatHistoryInjectionDepth: normalizeChatHistoryDepth(saved.chatHistoryInjectionDepth),
         chatHistoryConnectionProfileId: typeof saved.chatHistoryConnectionProfileId === 'string' && saved.chatHistoryConnectionProfileId.trim()

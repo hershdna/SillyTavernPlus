@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-function fixture() {
+function fixture(promptManager = null) {
     class Element { constructor() { this.value = ''; this.disabled = false; this.hidden = false; } }
     const nodes = new Map();
     for (const key of ['summary', 'status', 'stale', 'info', 'depth', 'inject']) nodes.set('.stplus-chat-history-' + key, new Element());
@@ -16,7 +16,7 @@ function fixture() {
     const prompts = {};
     let generator = async () => 'Generated summary';
     const document = { activeElement: null, querySelector: () => null };
-    const sandbox = vm.createContext({ console, structuredClone, setTimeout, clearTimeout, document, AbortController,
+    const sandbox = vm.createContext({ console, structuredClone, setTimeout, clearTimeout, document, AbortController, __promptManager: promptManager,
         generateHistory: args => generator(args),
         HTMLElement: Element, HTMLInputElement: Element, HTMLTextAreaElement: Element, HTMLButtonElement: Element,
         window: { setTimeout, clearTimeout },
@@ -28,8 +28,9 @@ function fixture() {
         }) },
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/chat-history.js'), 'utf8')
+        .replace("import { promptManager } from '/scripts/openai.js';", 'const promptManager = __promptManager;')
         .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { render, saveEditedSummary, getSnapshot, generateSummary, clearCurrentSummary, resolveStale, undoHistory, injectCurrentSummary, stripBookmarks, parseBookmark, editableSummary };', sandbox);
+    vm.runInContext(source + '\nthis.api = { render, saveEditedSummary, getSnapshot, generateSummary, clearCurrentSummary, resolveStale, undoHistory, injectCurrentSummary, syncChatEventsPrompt, stripBookmarks, parseBookmark, editableSummary };', sandbox);
     sandbox.testPanel = { querySelector: s => nodes.get(s) || null };
     vm.runInContext("panel = testPanel; settings = { chatHistoryEnabled: true, chatHistoryAutoInjectEnabled: true };", sandbox);
     return { api: sandbox.api, sandbox, nodes, document, prompts,
@@ -160,7 +161,7 @@ test('streamed reasoning is saved separately and never injected or included in f
     await f.api.generateSummary();
     assert.equal(f.saved.stplusChatHistory.records[0].generationReasoning.reasoning, 'Private model thought');
     f.api.injectCurrentSummary();
-    assert.equal(f.prompts.stplus_chat_history.value, 'Chat history summary:\nFacts');
+    assert.equal(f.prompts.stplus_chat_history.value, 'Chat Events:\nFacts');
 });
 
 test('branch metadata IDs and summary anchor use the same path', async () => {
@@ -224,12 +225,36 @@ test('injection is idempotent and Clear removes active injection', async () => {
     await f.api.injectCurrentSummary(prompt); await f.api.injectCurrentSummary(prompt);
     assert.equal(prompt.length, f.chat.length);
     assert.equal(Object.keys(f.prompts).length, 1);
-    assert.equal(f.prompts.stplus_chat_history.value, 'Chat history summary:\nSummary');
+    assert.equal(f.prompts.stplus_chat_history.value, 'Chat Events:\nSummary');
     assert.equal(f.prompts.stplus_chat_history.position, 1);
     assert.equal(f.prompts.stplus_chat_history.role, 0);
     await f.api.clearCurrentSummary();
     await f.api.injectCurrentSummary(prompt);
     assert.equal(f.prompts.stplus_chat_history.value, '');
+});
+
+test('Chat Events registers as a reorderable native Prompt Manager entry', async () => {
+    const prompts = [];
+    const order = [];
+    const manager = {
+        serviceSettings: { prompts },
+        activeCharacter: { id: 100001 },
+        getPromptById: (identifier) => prompts.find((prompt) => prompt.identifier === identifier) ?? null,
+        addPrompt: (prompt, identifier) => prompts.push({ identifier, enabled: false, marker: false, ...prompt }),
+        appendPrompt: (prompt) => order.unshift({ identifier: prompt.identifier, enabled: false }),
+        getPromptOrderForCharacter: () => order,
+        saveServiceSettings: async () => {},
+        render: () => {},
+    };
+    const f = fixture(manager);
+    assert.equal(f.api.syncChatEventsPrompt('Chat Events:\nSaved summary.'), true);
+    const prompt = manager.getPromptById('stplusChatEvents');
+    assert.equal(prompt.name, 'Chat Events');
+    assert.equal(prompt.content, 'Chat Events:\nSaved summary.');
+    assert.equal(order[0].identifier, 'stplusChatEvents');
+    assert.equal(order[0].enabled, true);
+    await Promise.resolve();
+    assert.equal(prompt.content, 'Chat Events:\nSaved summary.');
 });
 
 test('injection rejects stale sources and clears after switching chats', async () => {

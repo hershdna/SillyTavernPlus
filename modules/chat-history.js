@@ -1,14 +1,16 @@
 import { generateHistory, getHistoryConnectionProfiles, createHistoryReasoningView } from './history-generation.js?v=0.5.89';
 import { refreshSavedMovingUiState } from './movingui-drag.js?v=0.5.132';
+import { promptManager } from '/scripts/openai.js';
 
 const MODULE_BUTTON_ID = 'stplus-chat-history-button';
 const WINDOW_ID = 'stplus-chat-history-window';
 const METADATA_KEY = 'stplusChatHistory';
 const INJECTION_MARKER = 'stplusChatHistoryInjection';
 const PROMPT_KEY = 'stplus_chat_history';
+const CHAT_EVENTS_PROMPT_ID = 'stplusChatEvents';
 const NODE_ID_FIELD = 'stplusBranchingNodeId';
 const DEFAULT_PROMPT = 'Write a concise bullet list of only the important events, decisions, facts, relationships, and unresolved threads. Do not include filler or commentary about the summary itself.';
-const DEFAULT_HEADER = 'Chat history summary:';
+const DEFAULT_HEADER = 'Chat Events:';
 const MAX_ARCHIVED_RECORDS = 20;
 const MAX_UNDO_STATES = 20;
 
@@ -35,6 +37,59 @@ function enqueueChatSave(operation) {
     const next = previous.catch(() => {}).then(operation);
     globalThis.stplusChatSaveQueue = next.catch(() => {});
     return next;
+}
+
+function getPromptManager() {
+    return promptManager?.serviceSettings ? promptManager : null;
+}
+
+function installDynamicPromptSaveGuard(manager) {
+    if (manager.__stplusChatEventsSaveGuard || typeof manager.saveServiceSettings !== 'function') return;
+    const saveServiceSettings = manager.saveServiceSettings.bind(manager);
+    manager.saveServiceSettings = async (...args) => {
+        const prompt = manager.getPromptById?.(CHAT_EVENTS_PROMPT_ID);
+        const content = prompt?.content;
+        // The summary is chat data, not preset data. Persist the placement and
+        // toggle only; restore its transient content immediately afterward.
+        if (prompt?.stplusDynamicChatEvents) prompt.content = '';
+        try {
+            return await saveServiceSettings(...args);
+        } finally {
+            if (prompt?.stplusDynamicChatEvents) prompt.content = content;
+        }
+    };
+    manager.__stplusChatEventsSaveGuard = true;
+}
+
+export function syncChatEventsPrompt(content) {
+    const manager = getPromptManager();
+    if (!manager?.activeCharacter) return false;
+    installDynamicPromptSaveGuard(manager);
+    let prompt = manager.getPromptById?.(CHAT_EVENTS_PROMPT_ID);
+    if (!prompt) {
+        manager.addPrompt({
+            name: 'Chat Events',
+            system_prompt: true,
+            role: 'system',
+            content: '',
+            marker: false,
+            stplusDynamicChatEvents: true,
+        }, CHAT_EVENTS_PROMPT_ID);
+        prompt = manager.getPromptById?.(CHAT_EVENTS_PROMPT_ID);
+        manager.appendPrompt?.(prompt, manager.activeCharacter);
+        const entry = manager.getPromptOrderForCharacter?.(manager.activeCharacter)
+            ?.find((item) => item?.identifier === CHAT_EVENTS_PROMPT_ID);
+        if (entry) entry.enabled = settings?.chatHistoryAutoInjectEnabled !== false;
+        void manager.saveServiceSettings?.().catch((error) => console.warn('[SillyTavernPlus] Could not save Chat Events prompt placement', error));
+        void manager.render?.(false);
+    }
+    if (!prompt) return false;
+    prompt.stplusDynamicChatEvents = true;
+    prompt.name = 'Chat Events';
+    prompt.system_prompt = true;
+    prompt.role = 'system';
+    prompt.content = String(content ?? '');
+    return true;
 }
 
 function stripBookmarks(text) {
@@ -710,7 +765,7 @@ async function undoHistory() {
     const state = readState();
     const previous = state.undo?.at(-1);
     if (!previous) {
-        globalThis.toastr?.info?.('There is no earlier Chat History state to restore.');
+        globalThis.toastr?.info?.('There is no earlier Chat Events state to restore.');
         return;
     }
     actionInProgress = true;
@@ -722,9 +777,9 @@ async function undoHistory() {
         generation = null;
         drafts.clear();
         renderedValue = '';
-        globalThis.toastr?.success?.('Previous Chat History state restored.');
+        globalThis.toastr?.success?.('Previous Chat Events state restored.');
     } catch (error) {
-        console.error('[SillyTavernPlus] Restoring previous Chat History state failed:', error);
+        console.error('[SillyTavernPlus] Restoring previous Chat Events state failed:', error);
         globalThis.toastr?.error?.(`Could not restore history: ${error.message || error}`);
     } finally {
         actionInProgress = false;
@@ -806,19 +861,19 @@ function createWindow() {
     panel = document.createElement('section');
     panel.id = WINDOW_ID;
     panel.className = 'stplus-chat-history-window';
-    panel.setAttribute('aria-label', 'SillyTavernPlus chat history');
+    panel.setAttribute('aria-label', 'SillyTavernPlus Chat Events');
 
     const header = document.createElement('div');
     header.className = 'stplus-chat-history-header';
     const title = document.createElement('h3');
-    title.textContent = 'Chat History';
+    title.textContent = 'Chat Events';
     const status = document.createElement('span');
     status.className = 'stplus-chat-history-status';
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'menu_button stplus-chat-history-close';
     close.innerHTML = '<i class="fa-solid fa-xmark"></i>';
-    close.title = 'Close Chat History';
+    close.title = 'Close Chat Events';
     close.addEventListener('click', () => panel.classList.remove('stplus-chat-history-window-open'));
     header.append(title, status, close);
 
@@ -831,12 +886,12 @@ function createWindow() {
     summary.className = 'stplus-chat-history-summary';
     summary.placeholder = 'No summary yet. Generate one or write your own.';
     summary.addEventListener('input', captureDraft);
-    summary.setAttribute('aria-label', 'Current chat history summary');
+    summary.setAttribute('aria-label', 'Current Chat Events summary');
     const actions = document.createElement('div');
     actions.className = 'stplus-chat-history-actions';
     const generate = createButton('Generate summary', 'generate', 'Generate or update the summary from the active branch');
     const saveSummary = createButton('Save edited summary', 'save', 'Save changes made directly to the summary');
-    const undo = createButton('Undo', 'undo', 'Restore the previous saved Chat History state');
+    const undo = createButton('Undo', 'undo', 'Restore the previous saved Chat Events state');
     const clear = createButton('Clear', 'clear', 'Remove this summary from active use');
     const stop = createButton('Stop', 'stop', 'Stop this summary request without changing the saved summary');
     stop.hidden = true;
@@ -881,7 +936,7 @@ function createWindow() {
     const profile = document.createElement('select');
     profile.id = 'stplus-chat-history-profile';
     profile.className = 'stplus-chat-history-profile';
-    profile.title = 'Use this Connection Manager profile only for Chat History generation.';
+    profile.title = 'Use this Connection Manager profile only for Chat Events generation.';
     profile.addEventListener('change', () => {
         settings.chatHistoryConnectionProfileId = profile.value || null;
         save();
@@ -968,7 +1023,7 @@ function installButton() {
         // Match the native top-bar drawer structure so theme opacity and
         // active/hover colors are inherited exactly like neighboring icons.
         button.className = 'drawer stplus-chat-history-toolbar-button';
-        button.title = 'Open Chat History';
+        button.title = 'Open Chat Events';
         button.setAttribute('aria-label', button.title);
         const icon = document.createElement('i');
         icon.className = 'fa-solid fa-book-open drawer-icon fa-fw closedIcon';
@@ -1066,6 +1121,7 @@ function injectCurrentSummary(chat) {
     // text-completion and chat-completion builders without altering chat rows.
     const setPrompt = (text, depth = 0) => live?.setExtensionPrompt?.(PROMPT_KEY, text, 1, depth, false, 0);
     if (!settings?.chatHistoryEnabled || settings.chatHistoryAutoInjectEnabled === false) {
+        syncChatEventsPrompt('');
         setPrompt('');
         return;
     }
@@ -1074,6 +1130,7 @@ function injectCurrentSummary(chat) {
     const accepted = record?.allowStale === true && record.acceptedScope === snapshotScope(snapshot)
         && record.acceptedFingerprints?.every((value, index) => value === snapshot.messages[index]?.fingerprint);
     if (!snapshot.chatKey || !snapshot.messages.length || !record?.summary || (snapshot.stale && !accepted)) {
+        syncChatEventsPrompt('');
         setPrompt('');
         return;
     }
@@ -1081,5 +1138,10 @@ function injectCurrentSummary(chat) {
     const depth = Number.isInteger(depthValue) ? Math.max(0, Math.min(100, depthValue)) : 4;
     const header = String(settings.chatHistoryInjectionHeader || DEFAULT_HEADER).trim();
     const summary = stripBookmarks(record.summary);
-    setPrompt(summary ? `${header}\n${summary}` : '', depth);
+    const content = summary ? `${header}\n${summary}` : '';
+    // Chat Completion gets a first-class Prompt Manager row. Its native
+    // enabled state and order decide placement; Text Completion keeps the
+    // existing extension-prompt depth fallback.
+    if (syncChatEventsPrompt(content)) setPrompt('');
+    else setPrompt(content, depth);
 }

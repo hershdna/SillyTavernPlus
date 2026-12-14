@@ -293,8 +293,8 @@ function createSettingsWindow() {
     const chatSection = createSettingsSection('Chat');
     chatSection.append(createCheckbox(
         'stplus-chat-history-enabled',
-        'Chat history summaries',
-        'Generate branch-aware summaries and optionally inject the current summary into prompts.',
+        'Chat Events',
+        'Generate branch-aware event summaries. In Chat Completion, control their final-prompt toggle and order in the preset Prompt Manager.',
         (enabled) => {
             settings.chatHistoryEnabled = enabled;
             callbacks?.onChatHistoryChanged?.();
