@@ -175,6 +175,31 @@ test('triggered World Info is culled using tags from the latest bot message', ()
     assert.doesNotMatch(data.chat[1].content, /Stage 0/);
 });
 
+test('World Info filtering never rewrites historical replies', () => {
+    const api = loadApi();
+    const listeners = {};
+    api.initialize({
+        chat: [],
+        characterId: 0,
+        characters: [{ data: { extensions: { stplus_character_description_tags: { tags: ['Stage 0', 'Stage 1'], useWorldInfo: true } } } }],
+        eventTypes: { CHAT_COMPLETION_PROMPT_READY: 'chat-prompt-ready', WORLD_INFO_ACTIVATED: 'world-info-activated' },
+        eventSource: { on: (event, callback) => { listeners[event] = callback; } },
+    }, { characterDescriptionTagFilterEnabled: true });
+    const worldInfo = '<!-- Stage 1 -->\n- Stage 0 [Old lore.]\n- Stage 1 [Active lore.]';
+    const priorReply = 'Prior reply. <!--[Day 37, Stage 1, UserRel 0]-->';
+    listeners['world-info-activated']([{ content: worldInfo }]);
+    const data = {
+        chat: [
+            { role: 'system', content: worldInfo },
+            { role: 'system', content: description },
+            { role: 'assistant', content: priorReply },
+            { role: 'user', content: 'Continue.' },
+        ],
+    };
+    listeners['chat-prompt-ready'](data);
+    assert.equal(data.chat[2].content, priorReply);
+});
+
 test('squashed system prompts filter both the embedded card and World Info', () => {
     const api = loadApi();
     const listeners = {};

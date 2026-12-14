@@ -313,7 +313,11 @@ function handleChatCompletionPrompt(data) {
     descriptionPrompt.content = filterWithActiveTags(descriptionPrompt.content, activeTags, cardSettings.tags);
     if (cardSettings.useWorldInfo && pendingWorldInfoContents.length) {
         for (const prompt of data.chat) {
-            if (typeof prompt?.content !== 'string') continue;
+            // World Info is injected as a system prompt (or merged into one
+            // when system messages are squashed). Never rewrite historical
+            // user or assistant turns: they are conversation data, not prompt
+            // configuration, and must reach the API byte-for-byte unchanged.
+            if (prompt?.role !== 'system' || typeof prompt.content !== 'string') continue;
             prompt.content = filterWorldInfoContent(prompt.content, activeTags, cardSettings.tags);
         }
     }
@@ -378,7 +382,7 @@ function createControl() {
     const heading = document.createElement('strong');
     heading.textContent = 'Description tags';
     const help = document.createElement('small');
-    help.textContent = 'Per card. Use Tag [content] blocks; only active block contents are sent. Labels may be plain, list-style, Markdown-bold, colon-separated, or on the previous line. Ranges work in triggers and labels: Stage 0-3 and Stage 0+.';
+    help.textContent = 'Per card. Use Tag [content] blocks; only active blocks are sent, including their labels and brackets. Labels may be plain, list-style, Markdown-bold, colon-separated, or on the previous line. Ranges work in triggers and labels: Stage 0-3 and Stage 0+.';
     const input = document.createElement('textarea');
     input.id = 'stplus-character-description-tag-list';
     input.rows = 3;
