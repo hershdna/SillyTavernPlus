@@ -10,6 +10,7 @@ const RELOCATED_NATIVE_ACTIONS_CLASS = 'stplus-relocated-native-edit-buttons';
 let context = null;
 let settings = null;
 let activeEdit = null;
+let activeVanillaEdit = null;
 let listenersBound = false;
 let editMode = 'vanilla';
 let forcingVanillaEdit = false;
@@ -82,6 +83,49 @@ function getActiveSwipeIndex(message) {
     const swipeCount = Array.isArray(message?.swipes) ? message.swipes.length : 0;
     const swipeId = Number.parseInt(message?.swipe_id, 10);
     return Number.isInteger(swipeId) && swipeId >= 0 && swipeId < swipeCount ? swipeId : 0;
+}
+
+function cloneEditValue(value) {
+    if (value === undefined) return undefined;
+    if (typeof structuredClone === 'function') return structuredClone(value);
+    return JSON.parse(JSON.stringify(value));
+}
+
+function captureVanillaEditSource(messageElement) {
+    const messageId = getMessageId(messageElement);
+    const message = messageId === null ? null : getChat()[messageId];
+    if (!message) return;
+    const swipeId = getActiveSwipeIndex(message);
+    activeVanillaEdit = {
+        messageElement,
+        messageId,
+        message,
+        swipeId,
+        mes: message.mes,
+        extra: cloneEditValue(message.extra ?? {}),
+        swipe: Array.isArray(message.swipes) ? message.swipes[swipeId] : undefined,
+        swipeInfo: Array.isArray(message.swipe_info) ? cloneEditValue(message.swipe_info[swipeId] ?? {}) : undefined,
+    };
+}
+
+function restoreVanillaEditSource(messageElement, messageText) {
+    const snapshot = activeVanillaEdit;
+    if (!snapshot || snapshot.messageElement !== messageElement) return false;
+    activeVanillaEdit = null;
+
+    const message = getChat()[snapshot.messageId];
+    if (message !== snapshot.message || getActiveSwipeIndex(message) !== snapshot.swipeId) return false;
+
+    message.mes = snapshot.mes;
+    message.extra = cloneEditValue(snapshot.extra);
+    if (Array.isArray(message.swipes) && snapshot.swipeId < message.swipes.length) {
+        message.swipes[snapshot.swipeId] = snapshot.swipe;
+    }
+    if (Array.isArray(message.swipe_info) && snapshot.swipeId < message.swipe_info.length) {
+        message.swipe_info[snapshot.swipeId] = cloneEditValue(snapshot.swipeInfo);
+    }
+    rerenderEditedMessage({ messageId: snapshot.messageId, messageText }, message);
+    return true;
 }
 
 function getEditableTextNodes(root) {
@@ -1069,13 +1113,16 @@ function discardOtherVanillaEdits(nextMessageElement = null) {
         // merely because the user chose to edit a different message.
         if (cancel instanceof HTMLElement) {
             cancel.click();
-            // SillyTavern's vanilla cancel restores the editor's plain-text
-            // value on some builds. Re-render the actual stored source after
-            // it completes, rather than trusting that transient DOM.
+            // SillyTavern's vanilla cancel can write the editor's plain-text
+            // value back into the live message. Restore the immutable source
+            // captured when editing started before rerendering it.
             const messageId = getMessageId(messageElement);
             const message = messageId === null ? null : getChat()[messageId];
-            if (message) {
-                rerenderEditedMessage({ messageId, messageText }, message);
+            const currentText = messageElement.querySelector('.mes_text');
+            if (message && currentText instanceof HTMLElement) {
+                if (!restoreVanillaEditSource(messageElement, currentText)) {
+                    rerenderEditedMessage({ messageId, messageText: currentText }, message);
+                }
             }
             discarded = true;
         }
@@ -1090,6 +1137,7 @@ function openVanillaEdit(messageElement) {
     if (!(nativeEdit instanceof HTMLElement)) return;
     if (activeEdit && activeEdit.messageElement !== messageElement) cancelEdit();
     discardOtherVanillaEdits(messageElement);
+    captureVanillaEditSource(messageElement);
     forcingVanillaEdit = true;
     try {
         nativeEdit.click();
@@ -1463,6 +1511,7 @@ function handleNativeEditClick(event) {
     if (!isFormattedEditMode()) {
         if (activeEdit && activeEdit.messageElement !== messageElement) cancelEdit();
         discardOtherVanillaEdits(messageElement);
+        captureVanillaEditSource(messageElement);
         // Native editing creates its textarea and action buttons during the
         // click handler. Relocate them on the next frame after creation.
         scheduleNativeEditActionRelocation();
