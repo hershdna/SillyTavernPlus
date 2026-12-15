@@ -114,7 +114,11 @@ function restoreVanillaEditSource(messageElement) {
     activeVanillaEdit = null;
 
     const message = getChat()[snapshot.messageId];
-    if (message !== snapshot.message || getActiveSwipeIndex(message) !== snapshot.swipeId) return false;
+    // Native cancellation can replace the message object itself. The chat
+    // slot and active swipe still identify the same edit target, so do not
+    // reject the source snapshot merely because that transient replacement
+    // occurred.
+    if (!message || getActiveSwipeIndex(message) !== snapshot.swipeId) return false;
 
     message.mes = snapshot.mes;
     message.extra = cloneEditValue(snapshot.extra);
