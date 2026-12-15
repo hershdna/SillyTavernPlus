@@ -903,7 +903,14 @@ function cancelEdit() {
     if (!activeEdit) return;
     const edit = activeEdit;
     activeEdit = null;
-    removeEditUi(edit, true);
+    // The DOM snapshot captured when editing began is not authoritative: the
+    // native editor can replace it with a textarea, and a chat rerender can
+    // change it while the edit is open. Restore from the stored message
+    // source instead, so cancelling or moving to another edit can never
+    // flatten Markdown formatting.
+    const targetIsCurrent = isEditTargetCurrent(edit);
+    removeEditUi(edit, false);
+    if (targetIsCurrent) rerenderEditedMessage(edit, edit.message);
 }
 
 function discardInvalidatedEdit() {
@@ -1062,6 +1069,14 @@ function discardOtherVanillaEdits(nextMessageElement = null) {
         // merely because the user chose to edit a different message.
         if (cancel instanceof HTMLElement) {
             cancel.click();
+            // SillyTavern's vanilla cancel restores the editor's plain-text
+            // value on some builds. Re-render the actual stored source after
+            // it completes, rather than trusting that transient DOM.
+            const messageId = getMessageId(messageElement);
+            const message = messageId === null ? null : getChat()[messageId];
+            if (message) {
+                rerenderEditedMessage({ messageId, messageText }, message);
+            }
             discarded = true;
         }
         removeNativeEditActionRow(messageElement);
