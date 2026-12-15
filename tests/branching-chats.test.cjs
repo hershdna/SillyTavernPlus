@@ -429,6 +429,38 @@ test('jumping left from the last swipe retains later live native swipes', () => 
     assert.equal(replacement.mes, 'Second reply');
 });
 
+test('branch reconstruction keeps the selected numeric swipe slot when a legacy variant ID is stale', () => {
+    const api = loadApi();
+    const turnId = 'turn:parent|2|assistant';
+    const node = {
+        id: 'second', parentId: 'parent', sourceIndex: 2, swipeIndex: 1,
+        role: 'assistant', content: 'Second reply', turnId,
+        // Simulates a sidecar from before a deletion/reorder, where this ID
+        // still points at slot zero. Arrow navigation must still select slot
+        // one, rather than skipping backward.
+        variantId: 'first-legacy-id',
+    };
+    api.setGraph({
+        nodes: { second: node },
+        activePath: ['second'],
+        turnRecords: {
+            [turnId]: {
+                base: { name: 'Bot' },
+                variants: [
+                    { id: 'first-legacy-id', text: 'First reply' },
+                    { id: 'second-current-id', text: 'Second reply' },
+                    { id: 'third-current-id', text: 'Third reply' },
+                ],
+            },
+        },
+    });
+
+    const replacement = api.createJumpReplacementMessage(node, null);
+
+    assert.equal(replacement.swipe_id, 1);
+    assert.equal(replacement.mes, 'Second reply');
+});
+
 test('branch reconstruction restores selected swipe formatting metadata', () => {
     const api = loadApi();
     const turnId = 'turn:root|1|assistant';

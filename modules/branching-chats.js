@@ -2118,7 +2118,18 @@ function createJumpReplacementMessage(node, liveMessage) {
     const record = graph?.turnRecords?.[getNodeTurnId(node)];
     if (record?.variants?.length) {
         const variantIndex = record.variants.findIndex((variant) => variant?.id === getNodeVariantId(node));
-        const targetIndex = variantIndex >= 0 ? variantIndex : Math.max(0, Number(node?.swipeIndex) || 0);
+        // A keyboard/native-arrow swipe is defined by its numeric position in
+        // the message's swipe array. Legacy sidecars can retain an old
+        // variant ID after a swipe was deleted or compacted, so resolving the
+        // destination by ID first could turn one Left press into a jump over
+        // one or more adjacent swipes. The node's current slot is canonical
+        // for navigation; use an ID only when that slot is unavailable.
+        const swipeIndex = Number(node?.swipeIndex);
+        const targetIndex = Number.isInteger(swipeIndex)
+            && swipeIndex >= 0
+            && swipeIndex < record.variants.length
+            ? swipeIndex
+            : Math.max(0, variantIndex >= 0 ? variantIndex : 0);
         const replacement = clone(record.base) ?? {};
         replacement.swipes = record.variants.map((variant) => String(variant?.text ?? ''));
         replacement.swipe_id = Math.min(targetIndex, replacement.swipes.length - 1);
