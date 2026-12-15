@@ -2435,6 +2435,19 @@ function getBranchSwipeAction(node, siblings, direction) {
 }
 
 function getStoredNativeSwipeAction(messageIndex, direction) {
+    const message = getChat()[messageIndex];
+    const swipes = Array.isArray(message?.swipes) ? message.swipes : [];
+    const activeSwipe = getActiveSwipeIndex(message);
+
+    // SillyTavern's local array is the source of truth for adjacent swipes.
+    // Let its normal keyboard handler move exactly one index, then reconcile
+    // the tree afterwards. The graph is only needed to expose a sibling that
+    // is not already represented in the live local swipe array.
+    const hasNativeAdjacentSwipe = direction === 'left'
+        ? swipes.length > 1
+        : activeSwipe < swipes.length - 1;
+    if (hasNativeAdjacentSwipe) return null;
+
     const node = getActiveChatNode(messageIndex);
     if (!node) return null;
     const action = getBranchSwipeAction(node, getDepthSiblings(node), direction);

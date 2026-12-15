@@ -403,6 +403,18 @@ test('native endpoint right arrow reuses a stored branch sibling before generati
     assert.equal(action.action.node.id, 'second');
 });
 
+test('native adjacent swipe arrows remain local before tree reconciliation', () => {
+    const api = loadApi();
+    const first = node('first', 'parent', 2, 'Reply 1', 'assistant', 0);
+    const second = node('second', 'parent', 2, 'Reply 2', 'assistant', 1);
+    const third = node('third', 'parent', 2, 'Reply 3', 'assistant', 2);
+    api.setGraph({ nodes: { first, second, third }, activePath: ['second'] });
+    api.setContext({ chat: [{ mes: 'Reply 2', swipe_id: 1, swipes: ['Reply 1', 'Reply 2', 'Reply 3'] }] });
+
+    assert.equal(api.getStoredNativeSwipeAction(0, 'left'), null);
+    assert.equal(api.getStoredNativeSwipeAction(0, 'right'), null);
+});
+
 test('jumping left from the last swipe retains later live native swipes', () => {
     const api = loadApi();
     const node = {
