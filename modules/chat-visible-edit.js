@@ -108,9 +108,9 @@ function captureVanillaEditSource(messageElement) {
     };
 }
 
-function restoreVanillaEditSource(messageElement, messageText) {
+function restoreVanillaEditSource(messageElement) {
     const snapshot = activeVanillaEdit;
-    if (!snapshot || snapshot.messageElement !== messageElement) return false;
+    if (!snapshot || getMessageId(messageElement) !== snapshot.messageId) return false;
     activeVanillaEdit = null;
 
     const message = getChat()[snapshot.messageId];
@@ -124,7 +124,13 @@ function restoreVanillaEditSource(messageElement, messageText) {
     if (Array.isArray(message.swipe_info) && snapshot.swipeId < message.swipe_info.length) {
         message.swipe_info[snapshot.swipeId] = cloneEditValue(snapshot.swipeInfo);
     }
-    rerenderEditedMessage({ messageId: snapshot.messageId, messageText }, message);
+    // Native cancellation may replace the whole .mes element. Resolve its
+    // current rendered text by message ID rather than using the now-detached
+    // element that was open when the user started editing.
+    const currentText = document.querySelector(`.mes[mesid="${snapshot.messageId}"] .mes_text`);
+    if (currentText instanceof HTMLElement) {
+        rerenderEditedMessage({ messageId: snapshot.messageId, messageText: currentText }, message);
+    }
     return true;
 }
 
@@ -1118,9 +1124,9 @@ function discardOtherVanillaEdits(nextMessageElement = null) {
             // captured when editing started before rerendering it.
             const messageId = getMessageId(messageElement);
             const message = messageId === null ? null : getChat()[messageId];
-            const currentText = messageElement.querySelector('.mes_text');
+            const currentText = document.querySelector(`.mes[mesid="${messageId}"] .mes_text`);
             if (message && currentText instanceof HTMLElement) {
-                if (!restoreVanillaEditSource(messageElement, currentText)) {
+                if (!restoreVanillaEditSource(messageElement)) {
                     rerenderEditedMessage({ messageId, messageText: currentText }, message);
                 }
             }
