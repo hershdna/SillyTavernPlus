@@ -108,10 +108,9 @@ function captureVanillaEditSource(messageElement) {
     };
 }
 
-function restoreVanillaEditSource(messageElement) {
-    const snapshot = activeVanillaEdit;
+function restoreVanillaEditSource(messageElement, snapshot = activeVanillaEdit) {
     if (!snapshot || getMessageId(messageElement) !== snapshot.messageId) return false;
-    activeVanillaEdit = null;
+    if (activeVanillaEdit === snapshot) activeVanillaEdit = null;
 
     const message = getChat()[snapshot.messageId];
     // Native cancellation can replace the message object itself. The chat
@@ -136,6 +135,20 @@ function restoreVanillaEditSource(messageElement) {
         rerenderEditedMessage({ messageId: snapshot.messageId, messageText: currentText }, message);
     }
     return true;
+}
+
+function restoreVanillaEditSourceAfterNativeCancel(messageElement, snapshot) {
+    if (!snapshot) return;
+    if (activeVanillaEdit === snapshot) activeVanillaEdit = null;
+    // Native cancel has a deferred render path. Let it complete before
+    // putting the preserved source back, otherwise it can flatten the DOM
+    // again immediately after this module restores it.
+    const restore = () => restoreVanillaEditSource(messageElement, snapshot);
+    if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => requestAnimationFrame(restore));
+    } else {
+        window.setTimeout(restore, 0);
+    }
 }
 
 function getEditableTextNodes(root) {
@@ -1122,15 +1135,20 @@ function discardOtherVanillaEdits(nextMessageElement = null) {
         // source and clears its editor state. Never confirm a previous edit
         // merely because the user chose to edit a different message.
         if (cancel instanceof HTMLElement) {
+            const snapshot = activeVanillaEdit?.messageElement === messageElement
+                ? activeVanillaEdit
+                : null;
             cancel.click();
             // SillyTavern's vanilla cancel can write the editor's plain-text
             // value back into the live message. Restore the immutable source
             // captured when editing started before rerendering it.
-            const messageId = getMessageId(messageElement);
-            const message = messageId === null ? null : getChat()[messageId];
-            const currentText = document.querySelector(`.mes[mesid="${messageId}"] .mes_text`);
-            if (message && currentText instanceof HTMLElement) {
-                if (!restoreVanillaEditSource(messageElement)) {
+            if (snapshot) {
+                restoreVanillaEditSourceAfterNativeCancel(messageElement, snapshot);
+            } else {
+                const messageId = getMessageId(messageElement);
+                const message = messageId === null ? null : getChat()[messageId];
+                const currentText = document.querySelector(`.mes[mesid="${messageId}"] .mes_text`);
+                if (message && currentText instanceof HTMLElement) {
                     rerenderEditedMessage({ messageId, messageText: currentText }, message);
                 }
             }
