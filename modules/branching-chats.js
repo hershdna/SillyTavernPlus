@@ -149,19 +149,69 @@ function getTreeLayoutMetrics(zoom = treeZoom) {
     };
 }
 
+function captureTreeZoomAnchor(tree, focus) {
+    const canvas = panel?.querySelector('.stplus-branching-tree-canvas');
+    if (!(canvas instanceof HTMLElement)) return null;
+    const treeRect = tree.getBoundingClientRect();
+    const nodeButtons = [...panel.querySelectorAll('.stplus-branching-node')];
+    let closest = null;
+    nodeButtons.forEach((node) => {
+        if (!(node instanceof HTMLElement)) return;
+        const rect = node.getBoundingClientRect();
+        const centerX = rect.left - treeRect.left + rect.width / 2;
+        const centerY = rect.top - treeRect.top + rect.height / 2;
+        const distance = Math.hypot(focus.x - centerX, focus.y - centerY);
+        if (!closest || distance < closest.distance) {
+            closest = {
+                distance,
+                nodeId: node.dataset.nodeId,
+                relativeX: rect.width ? (focus.x - (rect.left - treeRect.left)) / rect.width : 0.5,
+                relativeY: rect.height ? (focus.y - (rect.top - treeRect.top)) / rect.height : 0.5,
+            };
+        }
+    });
+    // When the pointer is over a node, anchor to that node rather than to an
+    // old world coordinate. Semantic zoom reflows compact nodes, so preserving
+    // the old coordinate would visibly push the hovered node away.
+    if (closest && closest.distance <= 56 && closest.nodeId) return { type: 'node', ...closest };
+    return {
+        type: 'canvas',
+        relativeX: canvas.offsetWidth ? (focus.x - treePanX) / treeZoom / canvas.offsetWidth : 0.5,
+        relativeY: canvas.offsetHeight ? (focus.y - treePanY) / treeZoom / canvas.offsetHeight : 0.5,
+    };
+}
+
+function applyTreeZoomAnchor(anchor, focus, metrics) {
+    const canvas = panel?.querySelector('.stplus-branching-tree-canvas');
+    if (!(canvas instanceof HTMLElement) || !anchor) return false;
+    let worldX;
+    let worldY;
+    if (anchor.type === 'node') {
+        const node = panel?.querySelector(`.stplus-branching-node[data-node-id="${CSS.escape(anchor.nodeId)}"]`);
+        if (!(node instanceof HTMLElement)) return false;
+        worldX = Number.parseFloat(node.style.left) + metrics.nodeSize * Math.min(1, Math.max(0, anchor.relativeX));
+        worldY = Number.parseFloat(node.style.top) - metrics.nodeRadius + metrics.nodeSize * Math.min(1, Math.max(0, anchor.relativeY));
+    } else {
+        worldX = canvas.offsetWidth * anchor.relativeX;
+        worldY = canvas.offsetHeight * anchor.relativeY;
+    }
+    if (!Number.isFinite(worldX) || !Number.isFinite(worldY)) return false;
+    treePanX = focus.x - worldX * treeZoom;
+    treePanY = focus.y - worldY * treeZoom;
+    applyTreeViewTransform();
+    return true;
+}
+
 function setTreeZoom(nextZoom, focus = null) {
     const tree = panel?.querySelector('.stplus-branching-tree');
     if (!(tree instanceof HTMLElement)) return;
     const next = Math.min(MAX_TREE_ZOOM, Math.max(MIN_TREE_ZOOM, nextZoom));
     if (next === treeZoom) return;
     const pointer = focus ?? { x: tree.clientWidth / 2, y: tree.clientHeight / 2 };
-    const worldX = (pointer.x - treePanX) / treeZoom;
-    const worldY = (pointer.y - treePanY) / treeZoom;
-    treePanX = pointer.x - worldX * next;
-    treePanY = pointer.y - worldY * next;
+    const zoomAnchor = captureTreeZoomAnchor(tree, pointer);
     treeZoom = next;
     treeViewInitialized = true;
-    render();
+    render({ zoomAnchor, zoomFocus: pointer });
 }
 
 function fitTreeView() {
@@ -2989,7 +3039,7 @@ function createNodeButton(node, position, query, metrics) {
     return button;
 }
 
-function render({ centerActiveNode = false } = {}) {
+function render({ centerActiveNode = false, zoomAnchor = null, zoomFocus = null } = {}) {
     if (!panel || !graph) return;
     const nodeLayer = panel.querySelector('.stplus-branching-node-layer');
     const edgeLayer = panel.querySelector('.stplus-branching-edge-layer');
@@ -3069,7 +3119,10 @@ function render({ centerActiveNode = false } = {}) {
     if (status) status.textContent = `${nodes.length} message node${nodes.length === 1 ? '' : 's'}`;
     treeCanvas.style.width = `${canvasWidth}px`;
     treeCanvas.style.height = `${canvasHeight}px`;
-    if (centerActiveNode || centerActiveNodePending) {
+    if (zoomAnchor && zoomFocus && applyTreeZoomAnchor(zoomAnchor, zoomFocus, metrics)) {
+        // The requested cursor anchor owns this render; do not recenter it.
+    }
+    else if (centerActiveNode || centerActiveNodePending) {
         if (centerActiveNodeView(positions)) centerActiveNodePending = false;
     }
     else if (!treeViewInitialized) centerTreeView();
