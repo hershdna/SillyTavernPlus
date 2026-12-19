@@ -65,22 +65,39 @@ function installSaveGuard(manager) {
     };
     manager.__stplusCharacterInstructionsSaveGuard = true;
 }
+
+function installReadOnlyPromptGuard(manager) {
+    if (manager.__stplusCharacterInstructionsReadOnlyGuard || typeof manager.isPromptEditAllowed !== 'function') return;
+    const isPromptEditAllowed = manager.isPromptEditAllowed.bind(manager);
+    manager.isPromptEditAllowed = (prompt) => prompt?.identifier === PROMPT_ID
+        ? false
+        : isPromptEditAllowed(prompt);
+    manager.__stplusCharacterInstructionsReadOnlyGuard = true;
+}
 export function syncPrompt() {
     const manager = getPromptManager();
     if (!manager?.activeCharacter) return false;
     installSaveGuard(manager);
+    installReadOnlyPromptGuard(manager);
     let prompt = manager.getPromptById?.(PROMPT_ID);
+    let created = false;
     if (!prompt) {
         manager.addPrompt({ name: 'Character Instructions', system_prompt: true, role: 'system', content: '', marker: false, stplusCardBackedInstructions: true }, PROMPT_ID);
         prompt = manager.getPromptById?.(PROMPT_ID);
         manager.appendPrompt?.(prompt, manager.activeCharacter);
         const entry = manager.getPromptOrderForCharacter?.(manager.activeCharacter)?.find((item) => item?.identifier === PROMPT_ID);
         if (entry) entry.enabled = true;
-        void manager.saveServiceSettings?.().catch((error) => console.warn('[SillyTavernPlus] Could not save Character Instructions placement', error));
-        void manager.render?.(false);
+        created = true;
     }
     if (!prompt) return false;
     Object.assign(prompt, { stplusCardBackedInstructions: true, name: 'Character Instructions', system_prompt: true, role: 'system', content: isEnabled() ? getInstructions() : '' });
+    if (created) {
+        // Do not save at creation: a save would briefly blank dynamic content
+        // while the native debounced settings writer runs. The row has a stable
+        // enabled default; its toggle/order are saved when the user changes
+        // either through Prompt Manager.
+        void manager.render?.(false);
+    }
     return true;
 }
 function syncTextCompletionFallback() {
