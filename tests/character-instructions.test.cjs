@@ -56,8 +56,10 @@ test('Character Instructions mirrors its active card, is read-only in Prompt Man
 
     state.characters[0].data.extensions.stplus_character_instructions = 'Current card instruction.';
     prompt.content = '';
+    delete prompt.stplusCardBackedInstructions;
     state.manager.getPromptCollection();
     assert.equal(prompt.content, 'Current card instruction.');
+    assert.equal(prompt.stplusCardBackedInstructions, true);
 
     await state.manager.saveServiceSettings();
     assert.equal(state.snapshots.at(-1)[0].content, '');

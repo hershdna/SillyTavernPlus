@@ -83,7 +83,11 @@ function installPromptContentResolver(manager) {
     // the current card at that collection boundary as well as during UI sync.
     manager.getPromptCollection = (...args) => {
         const prompt = manager.getPromptById?.(PROMPT_ID);
-        if (prompt?.stplusCardBackedInstructions) {
+        // The native prompt sanitizer may recreate this object when a preset
+        // changes, dropping extension-only properties. Its identifier is the
+        // durable contract, so never let a missing marker prevent injection.
+        if (prompt) {
+            prompt.stplusCardBackedInstructions = true;
             prompt.content = isEnabled() ? getInstructions() : '';
         }
         return getPromptCollection(...args);
