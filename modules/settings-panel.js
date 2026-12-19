@@ -276,6 +276,15 @@ function createSettingsWindow() {
             callbacks?.onCharacterDescriptionTagsChanged?.();
         },
     ));
+    charactersSection.append(createCheckbox(
+        'stplus-character-instructions-enabled',
+        'Character Instructions',
+        'Add per-card instructions. In Chat Completion, their final-prompt toggle and order are controlled in the preset Prompt Manager.',
+        (enabled) => {
+            settings.characterInstructionsEnabled = enabled;
+            callbacks?.onCharacterInstructionsChanged?.();
+        },
+    ));
     body.append(charactersSection);
 
     const gallerySection = createSettingsSection('Gallery');

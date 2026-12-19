@@ -534,6 +534,20 @@ body:not(.movingUI) .stplus-movingui-resize-handle {
     margin: 8px 0;
 }
 
+.stplus-character-instructions-panel {
+    gap: 6px;
+    margin: 10px 0;
+}
+
+.stplus-character-instructions-panel > small { opacity: .8; }
+
+.stplus-character-instructions-panel textarea {
+    box-sizing: border-box;
+    min-height: 92px;
+    resize: vertical;
+    width: 100%;
+}
+
 .stplus-character-description-tag-panel small {
     opacity: 0.75;
     line-height: 1.25;

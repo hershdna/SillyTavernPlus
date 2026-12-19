@@ -6,6 +6,7 @@ const DEFAULT_SETTINGS = Object.freeze({
     personaCombinationSelected: [],
     personaCombinationPrimary: null,
     characterDescriptionTagFilterEnabled: true,
+    characterInstructionsEnabled: true,
     branchingChatsEnabled: true,
     formattedMessageEditEnabled: true,
     lorebookModsEnabled: true,
@@ -55,6 +56,7 @@ export function initializeSettings(stContext) {
             ? saved.personaCombinationPrimary
             : null,
         characterDescriptionTagFilterEnabled: saved.characterDescriptionTagFilterEnabled !== false,
+        characterInstructionsEnabled: saved.characterInstructionsEnabled !== false,
         branchingChatsEnabled: saved.branchingChatsEnabled !== false,
         formattedMessageEditEnabled: saved.formattedMessageEditEnabled !== false,
         lorebookModsEnabled: saved.lorebookModsEnabled !== false,

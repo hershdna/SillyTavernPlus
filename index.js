@@ -14,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-const MODULE_CACHE_VERSION = '0.5.276';
+const MODULE_CACHE_VERSION = '0.5.277';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -40,7 +40,7 @@ const MODULE_CACHE_VERSION = '0.5.276';
         window[RUNTIME_KEY] = runtime;
 
         try {
-            const [settingsStore, greetingMods, greetingTags, lorebookMods, branchingChats, chatVisibleEdit, streamingScroll, chatHistory, personaCombination, characterDescriptionTags, chatCounts, settingsPanel, movingUiResize, movingUiDrag, movingUiFront, movingUiWindowManager, gallery] = await Promise.all([
+            const [settingsStore, greetingMods, greetingTags, lorebookMods, branchingChats, chatVisibleEdit, streamingScroll, chatHistory, personaCombination, characterDescriptionTags, characterInstructions, chatCounts, settingsPanel, movingUiResize, movingUiDrag, movingUiFront, movingUiWindowManager, gallery] = await Promise.all([
                 loadModule('settings-store'),
                 loadModule('greeting-mods'),
                 loadModule('greeting-tags'),
@@ -51,6 +51,7 @@ const MODULE_CACHE_VERSION = '0.5.276';
                 loadModule('chat-history'),
                 loadModule('persona-combination'),
                 loadModule('character-description-tags'),
+                loadModule('character-instructions'),
                 loadModule('chat-counts'),
                 loadModule('settings-panel'),
                 loadModule('movingui-resize'),
@@ -74,6 +75,7 @@ const MODULE_CACHE_VERSION = '0.5.276';
             chatHistory.initialize(context, settings);
             personaCombination.initialize(context, settings);
             characterDescriptionTags.initialize(context, settings);
+            characterInstructions.initialize(context, settings);
             chatCounts.initialize();
             gallery.initialize();
             movingUiResize.initialize(context, settings);
@@ -87,6 +89,7 @@ const MODULE_CACHE_VERSION = '0.5.276';
                 onFormattedMessageEditChanged: () => chatVisibleEdit.refresh(),
                 onPersonaCombinationChanged: () => personaCombination.refresh(),
                 onCharacterDescriptionTagsChanged: () => characterDescriptionTags.refresh(),
+                onCharacterInstructionsChanged: () => characterInstructions.refresh(),
                 onChatHistoryChanged: () => chatHistory.refresh(),
                 onLorebookModsChanged: () => lorebookMods.refresh(),
                 onMovingUiResizeChanged: () => movingUiResize.refresh(),
@@ -112,6 +115,7 @@ const MODULE_CACHE_VERSION = '0.5.276';
                 chatHistory.refresh();
                 personaCombination.refresh();
                 characterDescriptionTags.refresh();
+                characterInstructions.refresh();
                 chatCounts.refresh();
                 movingUiResize.refresh();
                 movingUiDrag.refresh();
