@@ -18,7 +18,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, reconcileLiveActiveSwipeContent, compactGraph, hydrateGraph, getSidecarName, ensureNode, ensureTurnRecordNodes, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, canInteractWithSwipeControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; }, setNativeGenerationUiSettling: value => { nativeGenerationUiSettling = value; } };', sandbox);
+    vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, reconcileLiveActiveSwipeContent, compactGraph, hydrateGraph, getSidecarName, getTreeLayoutMetrics, ensureNode, ensureTurnRecordNodes, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, canInteractWithSwipeControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; }, setNativeGenerationUiSettling: value => { nativeGenerationUiSettling = value; } };', sandbox);
     return sandbox.api;
 }
 
@@ -34,6 +34,15 @@ test('temporary native auto-scroll lock restores and persists the prior preferen
 
     assert.equal(power.auto_scroll_chat_to_bottom, true);
     assert.equal(saved, 1);
+});
+
+test('tree overview keeps nodes and spacing usable below the prior zoom floor', () => {
+    const api = loadApi();
+    const metrics = api.getTreeLayoutMetrics(0.15);
+
+    assert.equal(metrics.overview, true);
+    assert.equal(Math.round(metrics.nodeSize * 0.15), 22);
+    assert.ok(metrics.leafSpacing * 0.15 >= 34);
 });
 
 test('branch swipe lock remains active while a generation continues streaming', () => {

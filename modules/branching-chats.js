@@ -10,9 +10,9 @@ const SWIPE_SYNC_DELAY = 500;
 const NATIVE_AUTO_SCROLL_SETTING = 'auto_scroll_chat_to_bottom';
 const PERSIST_DELAY = 350;
 const CHAT_STATE_POLL_INTERVAL = 100;
-const MIN_TREE_ZOOM = 0.35;
+const MIN_TREE_ZOOM = 0.15;
 const MAX_TREE_ZOOM = 3;
-const TREE_NODE_RADIUS = 22;
+const TREE_NODE_SIZE = 44;
 let context = null;
 let settings = null;
 let panel = null;
@@ -54,6 +54,7 @@ let treePanX = 0;
 let treePanY = 0;
 let treeViewInitialized = false;
 let centerActiveNodePending = false;
+const treeViewStates = new Map();
 let centerActiveNodeFrame = 0;
 let treePanState = null;
 let deletionSyncPending = false;
@@ -96,15 +97,86 @@ function applyTreeViewTransform() {
     const canvas = panel?.querySelector('.stplus-branching-tree-canvas');
     if (!(canvas instanceof HTMLElement)) return;
     canvas.style.transform = `translate3d(${treePanX}px, ${treePanY}px, 0) scale(${treeZoom})`;
+    const tree = panel?.querySelector('.stplus-branching-tree');
+    tree?.classList.toggle('stplus-branching-tree-compact', treeZoom < 0.65);
+    tree?.classList.toggle('stplus-branching-tree-overview', treeZoom < 0.34);
+    const zoomReadout = panel?.querySelector('.stplus-branching-zoom-readout');
+    if (zoomReadout) zoomReadout.textContent = `${Math.round(treeZoom * 100)}%`;
+    const chatKey = getChatKey();
+    if (chatKey && treeViewInitialized) treeViewStates.set(chatKey, { zoom: treeZoom, panX: treePanX, panY: treePanY });
 }
 
-function resetTreeView() {
+function resetTreeView({ forget = true } = {}) {
+    const chatKey = getChatKey();
+    if (forget && chatKey) treeViewStates.delete(chatKey);
     treeZoom = 1;
     treePanX = 0;
     treePanY = 0;
     treeViewInitialized = false;
     treePanState = null;
     panel?.querySelector('.stplus-branching-tree')?.classList.remove('stplus-branching-tree-panning');
+}
+
+function restoreTreeView() {
+    const saved = treeViewStates.get(getChatKey());
+    if (!saved) {
+        resetTreeView({ forget: false });
+        return;
+    }
+    treeZoom = Math.min(MAX_TREE_ZOOM, Math.max(MIN_TREE_ZOOM, Number(saved.zoom) || 1));
+    treePanX = Number(saved.panX) || 0;
+    treePanY = Number(saved.panY) || 0;
+    treeViewInitialized = true;
+    treePanState = null;
+}
+
+function getTreeLayoutMetrics(zoom = treeZoom) {
+    const compact = zoom < 0.65;
+    const overview = zoom < 0.34;
+    const visibleNodeSize = overview ? 22 : compact ? 30 : TREE_NODE_SIZE * zoom;
+    const nodeSize = compact ? visibleNodeSize / zoom : TREE_NODE_SIZE;
+    const screenGap = overview ? 12 : compact ? 18 : 28;
+    return {
+        compact,
+        overview,
+        nodeSize,
+        nodeRadius: nodeSize / 2,
+        nodeFontSize: compact ? 11 / zoom : 16,
+        leafSpacing: Math.max(112, (visibleNodeSize + screenGap) / zoom),
+        levelSpacing: Math.max(92, (visibleNodeSize + 34) / zoom),
+        horizontalPadding: Math.max(32, 28 / zoom),
+        verticalPadding: Math.max(28, 24 / zoom),
+    };
+}
+
+function setTreeZoom(nextZoom, focus = null) {
+    const tree = panel?.querySelector('.stplus-branching-tree');
+    if (!(tree instanceof HTMLElement)) return;
+    const next = Math.min(MAX_TREE_ZOOM, Math.max(MIN_TREE_ZOOM, nextZoom));
+    if (next === treeZoom) return;
+    const pointer = focus ?? { x: tree.clientWidth / 2, y: tree.clientHeight / 2 };
+    const worldX = (pointer.x - treePanX) / treeZoom;
+    const worldY = (pointer.y - treePanY) / treeZoom;
+    treePanX = pointer.x - worldX * next;
+    treePanY = pointer.y - worldY * next;
+    treeZoom = next;
+    treeViewInitialized = true;
+    render();
+}
+
+function fitTreeView() {
+    const tree = panel?.querySelector('.stplus-branching-tree');
+    const canvas = panel?.querySelector('.stplus-branching-tree-canvas');
+    if (!(tree instanceof HTMLElement) || !(canvas instanceof HTMLElement) || !canvas.offsetWidth || !canvas.offsetHeight) return;
+    const padding = 28;
+    treeZoom = Math.min(MAX_TREE_ZOOM, Math.max(MIN_TREE_ZOOM, Math.min(
+        (tree.clientWidth - padding * 2) / canvas.offsetWidth,
+        (tree.clientHeight - padding * 2) / canvas.offsetHeight,
+    )));
+    treePanX = (tree.clientWidth - canvas.offsetWidth * treeZoom) / 2;
+    treePanY = (tree.clientHeight - canvas.offsetHeight * treeZoom) / 2;
+    treeViewInitialized = true;
+    render();
 }
 
 function centerTreeView() {
@@ -127,7 +199,7 @@ function centerActiveNodeView(positions) {
         return centerTreeView();
     }
     if (!tree.clientWidth || !tree.clientHeight || !canvas.offsetWidth || !canvas.offsetHeight) return false;
-    treePanX = tree.clientWidth / 2 - (activeNode.x + TREE_NODE_RADIUS) * treeZoom;
+    treePanX = tree.clientWidth / 2 - (activeNode.x + getTreeLayoutMetrics().nodeRadius) * treeZoom;
     treePanY = tree.clientHeight / 2 - activeNode.y * treeZoom;
     treeViewInitialized = true;
     applyTreeViewTransform();
@@ -159,15 +231,7 @@ function handleTreeWheel(event) {
     event.preventDefault();
     event.stopPropagation();
     const pointer = getTreePointerPosition(event, tree);
-    const nextZoom = Math.min(MAX_TREE_ZOOM, Math.max(MIN_TREE_ZOOM, treeZoom * Math.exp(-event.deltaY * 0.0015)));
-    if (nextZoom === treeZoom) return;
-    const worldX = (pointer.x - treePanX) / treeZoom;
-    const worldY = (pointer.y - treePanY) / treeZoom;
-    treePanX = pointer.x - worldX * nextZoom;
-    treePanY = pointer.y - worldY * nextZoom;
-    treeZoom = nextZoom;
-    treeViewInitialized = true;
-    applyTreeViewTransform();
+    setTreeZoom(treeZoom * Math.exp(-event.deltaY * 0.0015), pointer);
 }
 
 function handleTreePointerDown(event) {
@@ -2184,7 +2248,7 @@ function getToolbarHost() {
 function openWindow() {
     if (!getChatKey()) return;
     if (!panel) createWindow();
-    resetTreeView();
+    restoreTreeView();
     syncGraph(true);
     panel.classList.add('stplus-branching-window-open');
     scheduleActiveNodeCenter();
@@ -2193,7 +2257,8 @@ function openWindow() {
 
 function closeWindow() {
     panel?.classList.remove('stplus-branching-window-open');
-    resetTreeView();
+    treePanState = null;
+    panel?.querySelector('.stplus-branching-tree')?.classList.remove('stplus-branching-tree-panning');
     // The graph is rebuilt on the next open/load. Clear rendered nodes now so
     // an out-of-order lifecycle event can never leave the previous chat visible.
     clearTreeViewport();
@@ -2897,7 +2962,7 @@ function handleNodeLayerDoubleClick(event) {
     void jumpToSelected(nodeId, { scrollToNodeId: nodeId });
 }
 
-function createNodeButton(node, position, query) {
+function createNodeButton(node, position, query, metrics) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'stplus-branching-node';
@@ -2907,6 +2972,9 @@ function createNodeButton(node, position, query) {
     if (Number(node.sourceIndex) === 0) button.dataset.greetingText = node.content;
     button.style.left = `${position.x}px`;
     button.style.top = `${position.y}px`;
+    button.style.width = `${metrics.nodeSize}px`;
+    button.style.height = `${metrics.nodeSize}px`;
+    button.style.fontSize = `${metrics.nodeFontSize}px`;
     const isSelected = node.id === selectedNodeId;
     // Only the final node is the currently visible message. Earlier nodes
     // remain in the path but do not receive the solid active fill.
@@ -2935,6 +3003,7 @@ function render({ centerActiveNode = false } = {}) {
     nodeLayer.replaceChildren();
     edgeLayer.replaceChildren();
     const nodes = Object.values(graph.nodes).sort((a, b) => getNodeDepth(a) - getNodeDepth(b) || a.createdAt - b.createdAt);
+    const metrics = getTreeLayoutMetrics();
     const query = String(panel.querySelector('.stplus-branching-search')?.value ?? '').trim().toLowerCase();
     const children = new Map(nodes.map((node) => [node.id, []]));
     const roots = [];
@@ -2956,16 +3025,16 @@ function render({ centerActiveNode = false } = {}) {
         const nodeChildren = children.get(node.id) ?? [];
         let x;
         if (nodeChildren.length === 0) {
-            x = 54 + leafIndex * 112;
+            x = metrics.horizontalPadding + metrics.nodeRadius + leafIndex * metrics.leafSpacing;
             leafIndex += 1;
         } else {
             const childPositions = nodeChildren.map(layoutNode);
             x = childPositions.reduce((sum, value) => sum + value, 0) / childPositions.length;
         }
-        const position = { x, y: 28 + getNodeDepth(node) * 92 };
+        const position = { x, y: metrics.verticalPadding + metrics.nodeRadius + getNodeDepth(node) * metrics.levelSpacing };
         positions.set(node.id, position);
-        canvasWidth = Math.max(canvasWidth, position.x + 96);
-        canvasHeight = Math.max(canvasHeight, position.y + 76);
+        canvasWidth = Math.max(canvasWidth, position.x + metrics.nodeSize + metrics.horizontalPadding);
+        canvasHeight = Math.max(canvasHeight, position.y + metrics.nodeRadius + metrics.verticalPadding);
         return x;
     };
     roots.forEach(layoutNode);
@@ -2973,7 +3042,7 @@ function render({ centerActiveNode = false } = {}) {
     nodes.forEach(layoutNode);
     nodes.forEach((node) => {
         const position = positions.get(node.id);
-        if (position) nodeLayer.appendChild(createNodeButton(node, position, query));
+        if (position) nodeLayer.appendChild(createNodeButton(node, position, query, metrics));
     });
     edgeLayer.setAttribute('width', String(canvasWidth));
     edgeLayer.setAttribute('height', String(canvasHeight));
@@ -2984,9 +3053,9 @@ function render({ centerActiveNode = false } = {}) {
         const start = positions.get(node.parentId);
         const end = positions.get(node.id);
         const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-        line.setAttribute('x1', String(start.x + TREE_NODE_RADIUS));
+        line.setAttribute('x1', String(start.x + metrics.nodeRadius));
         line.setAttribute('y1', String(start.y));
-        line.setAttribute('x2', String(end.x + TREE_NODE_RADIUS));
+        line.setAttribute('x2', String(end.x + metrics.nodeRadius));
         line.setAttribute('y2', String(end.y));
         line.setAttribute('vector-effect', 'non-scaling-stroke');
         line.classList.add('stplus-branching-edge');
@@ -3036,7 +3105,17 @@ function createWindow() {
     jump.dataset.action = 'jump';
     jump.classList.add('stplus-branching-preview-jump');
     const exportButton = createButton('Export Branch', 'Export the selected path as a vanilla SillyTavern JSONL chat', exportSelectedBranch);
-    controls.append(search, exportButton);
+    const zoomOut = createButton('−', 'Zoom out', () => setTreeZoom(treeZoom / 1.2));
+    zoomOut.classList.add('stplus-branching-zoom-button');
+    const zoomReadout = document.createElement('output');
+    zoomReadout.className = 'stplus-branching-zoom-readout';
+    zoomReadout.title = 'Current tree zoom';
+    zoomReadout.textContent = '100%';
+    const zoomIn = createButton('+', 'Zoom in', () => setTreeZoom(treeZoom * 1.2));
+    zoomIn.classList.add('stplus-branching-zoom-button');
+    const fit = createButton('Fit Tree', 'Show the entire tree', fitTreeView);
+    const center = createButton('Center Active', 'Center the currently active message', scheduleActiveNodeCenter);
+    controls.append(search, zoomOut, zoomReadout, zoomIn, fit, center, exportButton);
 
     const tree = document.createElement('div');
     tree.className = 'stplus-branching-tree';
@@ -3469,4 +3548,5 @@ export {
     compactGraph,
     hydrateGraph,
     getSidecarName,
+    getTreeLayoutMetrics,
 };

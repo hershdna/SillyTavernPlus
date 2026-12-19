@@ -804,6 +804,20 @@ body:not(.movingUI) .stplus-movingui-resize-handle {
     border-bottom: 1px solid var(--SmartThemeBorderColor, #666);
 }
 
+.stplus-branching-zoom-button {
+    min-width: 2.1em;
+    padding-inline: 0.45em;
+    font-size: 1.15em;
+    line-height: 1;
+}
+
+.stplus-branching-zoom-readout {
+    min-width: 3.7em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+}
+
 .stplus-branching-search {
     flex: 1 1 220px;
     min-width: 150px;
@@ -896,6 +910,10 @@ body:not(.movingUI) .stplus-movingui-resize-handle {
     border-color: #8ac7ed;
     color: #fff;
 }
+
+.stplus-branching-tree-compact .stplus-tree-tags { display: none; }
+.stplus-branching-tree-overview .stplus-branching-node { border-width: 1px; }
+.stplus-branching-tree-overview .stplus-branching-edge { opacity: 0.38; }
 
 .stplus-branching-preview {
     flex: 0 0 auto;
