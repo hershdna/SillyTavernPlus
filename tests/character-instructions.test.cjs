@@ -8,6 +8,7 @@ function fixture() {
     const characters = [{ data: { extensions: { stplus_character_instructions: 'Card-only instruction.' } } }];
     const writes = [];
     const snapshots = [];
+    const renders = [];
     const prompts = [];
     const order = [];
     const manager = {
@@ -19,7 +20,7 @@ function fixture() {
         getPromptOrderForCharacter: () => order,
         isPromptEditAllowed: () => true,
         saveServiceSettings: async () => snapshots.push(prompts.map(prompt => ({ ...prompt }))),
-        render: async () => {},
+        render: async (...args) => renders.push(args),
         getPromptCollection: () => prompts,
     };
     const sandbox = vm.createContext({
@@ -39,7 +40,7 @@ function fixture() {
         .replace(/^export /gm, '');
     vm.runInContext(`${source}\nthis.api = { syncPrompt, getInstructions, getCurrentCharacter, isEnabled };`, sandbox);
     vm.runInContext('context = window.SillyTavern.getContext(); settings = { characterInstructionsEnabled: true };', sandbox);
-    return { api: sandbox.api, manager, prompts, order, snapshots, characters, writes };
+    return { api: sandbox.api, manager, prompts, order, snapshots, renders, characters, writes };
 }
 
 test('Character Instructions mirrors its active card, is read-only in Prompt Manager, and saves only placement', async () => {
@@ -51,6 +52,7 @@ test('Character Instructions mirrors its active card, is read-only in Prompt Man
     const prompt = state.prompts[0];
     assert.equal(prompt.name, 'Character Instructions');
     assert.equal(prompt.content, 'Card-only instruction.');
+    assert.deepEqual(state.renders, [[]]);
     assert.deepEqual(state.order, [{ identifier: 'stplusCharacterInstructions', enabled: true }]);
     assert.equal(state.manager.isPromptEditAllowed(prompt), false);
 

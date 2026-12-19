@@ -113,14 +113,15 @@ export function syncPrompt() {
         created = true;
     }
     if (!prompt) return false;
-    Object.assign(prompt, { stplusCardBackedInstructions: true, name: 'Character Instructions', system_prompt: true, role: 'system', content: isEnabled() ? getInstructions() : '' });
-    if (created) {
-        // Do not save at creation: a save would briefly blank dynamic content
-        // while the native debounced settings writer runs. The row has a stable
-        // enabled default; its toggle/order are saved when the user changes
-        // either through Prompt Manager.
-        void manager.render?.(false);
-    }
+    const content = isEnabled() ? getInstructions() : '';
+    const contentChanged = prompt.content !== content;
+    Object.assign(prompt, { stplusCardBackedInstructions: true, name: 'Character Instructions', system_prompt: true, role: 'system', content });
+    // A normal Prompt Manager render is a native dry-run: it builds the final
+    // prompt locally, updates the token count, and makes the read-only
+    // inspector show the current card's value. Only schedule it when the card
+    // text actually changed, so DOM refreshes cannot cause a render loop.
+    if (contentChanged) void manager.render?.();
+    else if (created) void manager.render?.(false);
     return true;
 }
 function syncTextCompletionFallback() {
@@ -165,7 +166,7 @@ export function initialize(stContext, stSettings) {
     context = stContext; settings = stSettings;
     if (!listenersBound && context?.eventSource?.on) {
         const types = context.eventTypes ?? context.event_types ?? {};
-        for (const name of ['APP_READY', 'CHAT_CHANGED', 'CHAT_CREATED', 'CHAT_LOADED', 'SETTINGS_UPDATED', 'GENERATION_STARTED']) if (types[name]) context.eventSource.on(types[name], refresh);
+        for (const name of ['APP_READY', 'CHAT_CHANGED', 'CHAT_CREATED', 'CHAT_LOADED', 'CHARACTER_SELECTED', 'CHARACTER_EDITED', 'SETTINGS_UPDATED', 'GENERATION_STARTED']) if (types[name]) context.eventSource.on(types[name], refresh);
         listenersBound = true;
     }
     refresh();
