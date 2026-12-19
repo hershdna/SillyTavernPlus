@@ -57,11 +57,13 @@ function installSaveGuard(manager) {
     const saveServiceSettings = manager.saveServiceSettings.bind(manager);
     manager.saveServiceSettings = async (...args) => {
         const prompt = manager.getPromptById?.(PROMPT_ID);
-        const content = prompt?.content;
         // Prompt placement belongs to the preset; text belongs only to its card.
         if (prompt?.stplusCardBackedInstructions) prompt.content = '';
         try { return await saveServiceSettings(...args); }
-        finally { if (prompt?.stplusCardBackedInstructions) prompt.content = content; }
+        // A SETTINGS_UPDATED refresh can run while the native save is pending.
+        // Restoring a captured value here would overwrite that fresh card
+        // value (often with the deliberately blank serialized body).
+        finally { if (prompt?.stplusCardBackedInstructions) prompt.content = isEnabled() ? getInstructions() : ''; }
     };
     manager.__stplusCharacterInstructionsSaveGuard = true;
 }

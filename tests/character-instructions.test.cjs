@@ -61,6 +61,7 @@ test('Character Instructions mirrors its active card, is read-only in Prompt Man
     assert.equal(prompt.content, 'Current card instruction.');
     assert.equal(prompt.stplusCardBackedInstructions, true);
 
+    prompt.content = 'stale serialized value';
     await state.manager.saveServiceSettings();
     assert.equal(state.snapshots.at(-1)[0].content, '');
     assert.equal(prompt.content, 'Current card instruction.');
