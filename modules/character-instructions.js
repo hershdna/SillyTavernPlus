@@ -74,11 +74,28 @@ function installReadOnlyPromptGuard(manager) {
         : isPromptEditAllowed(prompt);
     manager.__stplusCharacterInstructionsReadOnlyGuard = true;
 }
+
+function installPromptContentResolver(manager) {
+    if (manager.__stplusCharacterInstructionsContentResolver || typeof manager.getPromptCollection !== 'function') return;
+    const getPromptCollection = manager.getPromptCollection.bind(manager);
+    // Prompt Manager reads its service prompt objects synchronously when it
+    // builds the request. A lifecycle refresh can happen too late, so resolve
+    // the current card at that collection boundary as well as during UI sync.
+    manager.getPromptCollection = (...args) => {
+        const prompt = manager.getPromptById?.(PROMPT_ID);
+        if (prompt?.stplusCardBackedInstructions) {
+            prompt.content = isEnabled() ? getInstructions() : '';
+        }
+        return getPromptCollection(...args);
+    };
+    manager.__stplusCharacterInstructionsContentResolver = true;
+}
 export function syncPrompt() {
     const manager = getPromptManager();
     if (!manager?.activeCharacter) return false;
     installSaveGuard(manager);
     installReadOnlyPromptGuard(manager);
+    installPromptContentResolver(manager);
     let prompt = manager.getPromptById?.(PROMPT_ID);
     let created = false;
     if (!prompt) {

@@ -20,6 +20,7 @@ function fixture() {
         isPromptEditAllowed: () => true,
         saveServiceSettings: async () => snapshots.push(prompts.map(prompt => ({ ...prompt }))),
         render: async () => {},
+        getPromptCollection: () => prompts,
     };
     const sandbox = vm.createContext({
         console,
@@ -53,8 +54,13 @@ test('Character Instructions mirrors its active card, is read-only in Prompt Man
     assert.deepEqual(state.order, [{ identifier: 'stplusCharacterInstructions', enabled: true }]);
     assert.equal(state.manager.isPromptEditAllowed(prompt), false);
 
+    state.characters[0].data.extensions.stplus_character_instructions = 'Current card instruction.';
+    prompt.content = '';
+    state.manager.getPromptCollection();
+    assert.equal(prompt.content, 'Current card instruction.');
+
     await state.manager.saveServiceSettings();
     assert.equal(state.snapshots.at(-1)[0].content, '');
-    assert.equal(prompt.content, 'Card-only instruction.');
+    assert.equal(prompt.content, 'Current card instruction.');
     assert.equal(state.writes.length, 0);
 });
