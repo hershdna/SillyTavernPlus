@@ -73,7 +73,10 @@ export function syncChatEventsPrompt(content) {
     if (!prompt) {
         manager.addPrompt({
             name: 'Chat Events',
-            system_prompt: true,
+            // Custom Prompt Manager rows use the normal custom-prompt path.
+            // They may still carry the system role, but `system_prompt: true`
+            // would make native Chat Completion omit them entirely.
+            system_prompt: false,
             role: 'system',
             content: '',
             marker: false,
@@ -90,7 +93,7 @@ export function syncChatEventsPrompt(content) {
     if (!prompt) return false;
     prompt.stplusDynamicChatEvents = true;
     prompt.name = 'Chat Events';
-    prompt.system_prompt = true;
+    prompt.system_prompt = false;
     prompt.role = 'system';
     prompt.content = String(content ?? '');
     return true;

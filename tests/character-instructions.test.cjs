@@ -53,6 +53,7 @@ test('Character Instructions mirrors its active card, is read-only in Prompt Man
     const prompt = state.prompts[0];
     assert.equal(prompt.name, 'Character Instructions');
     assert.equal(prompt.content, 'Card-only instruction.');
+    assert.equal(prompt.system_prompt, false);
     assert.deepEqual(state.renders, [[]]);
     assert.deepEqual(state.order, [{ identifier: 'stplusCharacterInstructions', enabled: true }]);
     assert.equal(state.manager.isPromptEditAllowed(prompt), false);

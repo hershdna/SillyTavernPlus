@@ -119,7 +119,11 @@ export function syncPrompt() {
     let prompt = manager.getPromptById?.(PROMPT_ID);
     let created = false;
     if (!prompt) {
-        manager.addPrompt({ name: 'Character Instructions', system_prompt: true, role: 'system', content: '', marker: false, stplusCardBackedInstructions: true }, PROMPT_ID);
+        // Custom Prompt Manager entries must not be marked as native system
+        // prompts. Native assembly only adds the built-in system identifiers;
+        // custom rows are included through the user-prompt path and can still
+        // use the `system` role.
+        manager.addPrompt({ name: 'Character Instructions', system_prompt: false, role: 'system', content: '', marker: false, stplusCardBackedInstructions: true }, PROMPT_ID);
         prompt = manager.getPromptById?.(PROMPT_ID);
         manager.appendPrompt?.(prompt, manager.activeCharacter);
         const entry = manager.getPromptOrderForCharacter?.(manager.activeCharacter)?.find((item) => item?.identifier === PROMPT_ID);
@@ -129,7 +133,7 @@ export function syncPrompt() {
     if (!prompt) return false;
     const content = isEnabled() ? getInstructions() : '';
     const contentChanged = prompt.content !== content;
-    Object.assign(prompt, { stplusCardBackedInstructions: true, name: 'Character Instructions', system_prompt: true, role: 'system', content });
+    Object.assign(prompt, { stplusCardBackedInstructions: true, name: 'Character Instructions', system_prompt: false, role: 'system', content });
     // Some Prompt Manager configurations retain an object copy rather than
     // the reference returned by getPromptById. Update through its public API
     // as well, so card text cannot remain in a stale copy.
