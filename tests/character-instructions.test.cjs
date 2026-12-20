@@ -21,7 +21,8 @@ function fixture() {
         isPromptEditAllowed: () => true,
         saveServiceSettings: async () => snapshots.push(prompts.map(prompt => ({ ...prompt }))),
         render: async (...args) => renders.push(args),
-        getPromptCollection: () => prompts,
+        preparePrompt: prompt => ({ ...prompt }),
+        getPromptCollection: () => prompts.map(prompt => manager.preparePrompt(prompt)),
     };
     const sandbox = vm.createContext({
         console,
@@ -62,6 +63,8 @@ test('Character Instructions mirrors its active card, is read-only in Prompt Man
     state.manager.getPromptCollection();
     assert.equal(prompt.content, 'Current card instruction.');
     assert.equal(prompt.stplusCardBackedInstructions, true);
+    const prepared = state.manager.preparePrompt({ ...prompt, content: 'stale prompt text' });
+    assert.equal(prepared.content, 'Current card instruction.');
 
     prompt.content = 'stale serialized value';
     await state.manager.saveServiceSettings();

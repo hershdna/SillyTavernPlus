@@ -58,12 +58,15 @@ function installSaveGuard(manager) {
     manager.saveServiceSettings = async (...args) => {
         const prompt = manager.getPromptById?.(PROMPT_ID);
         // Prompt placement belongs to the preset; text belongs only to its card.
-        if (prompt?.stplusCardBackedInstructions) prompt.content = '';
+        // Never use an extension-only flag as the ownership check here. Native
+        // preset normalization intentionally drops unknown fields, which used
+        // to leave a blank persisted prompt behind after a preset update.
+        if (prompt?.identifier === PROMPT_ID) prompt.content = '';
         try { return await saveServiceSettings(...args); }
         // A SETTINGS_UPDATED refresh can run while the native save is pending.
         // Restoring a captured value here would overwrite that fresh card
         // value (often with the deliberately blank serialized body).
-        finally { if (prompt?.stplusCardBackedInstructions) prompt.content = isEnabled() ? getInstructions() : ''; }
+        finally { if (prompt?.identifier === PROMPT_ID) prompt.content = isEnabled() ? getInstructions() : ''; }
     };
     manager.__stplusCharacterInstructionsSaveGuard = true;
 }
@@ -94,6 +97,17 @@ function installPromptContentResolver(manager) {
         }
         return getPromptCollection(...args);
     };
+    // getPromptCollection is not the only native path that materializes a
+    // prompt: dry-runs and prompt rendering both call preparePrompt directly.
+    // Resolve there too, so the card value reaches every Prompt Manager path.
+    if (typeof manager.preparePrompt === 'function') {
+        const preparePrompt = manager.preparePrompt.bind(manager);
+        manager.preparePrompt = (prompt, ...args) => {
+            if (prompt?.identifier !== PROMPT_ID) return preparePrompt(prompt, ...args);
+            const cardBackedPrompt = { ...prompt, stplusCardBackedInstructions: true, content: isEnabled() ? getInstructions() : '' };
+            return preparePrompt(cardBackedPrompt, ...args);
+        };
+    }
     manager.__stplusCharacterInstructionsContentResolver = true;
 }
 export function syncPrompt() {
@@ -116,6 +130,10 @@ export function syncPrompt() {
     const content = isEnabled() ? getInstructions() : '';
     const contentChanged = prompt.content !== content;
     Object.assign(prompt, { stplusCardBackedInstructions: true, name: 'Character Instructions', system_prompt: true, role: 'system', content });
+    // Some Prompt Manager configurations retain an object copy rather than
+    // the reference returned by getPromptById. Update through its public API
+    // as well, so card text cannot remain in a stale copy.
+    manager.updatePromptByIdentifier?.(PROMPT_ID, prompt);
     // A normal Prompt Manager render is a native dry-run: it builds the final
     // prompt locally, updates the token count, and makes the read-only
     // inspector show the current card's value. Only schedule it when the card
