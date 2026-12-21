@@ -2,12 +2,13 @@ import { wireViewer } from './ui-controls.js';
 import { installCustomOrderFetchHook, wireGallery } from './gallery-controls.js';
 import { isGalleryEnabled } from './settings.js';
 import { getContext } from '/scripts/st-context.js';
+import { createLifecycleScope } from '../lifecycle-scope.js';
 
 const PERFORMANCE_NOTICE = 'Open the full gallery in Character Library for better performance';
 const TOPBAR_BUTTON_ID = 'stplus-gallery-topbar-button';
 let performanceNoticeShown = false;
 let galleryFolderOpenInProgress = false;
-let domObserver = null;
+let observerScope = null;
 let queuedWorkFrame = 0;
 const queuedGalleryRoots = new Set();
 const queuedViewers = new Set();
@@ -265,14 +266,14 @@ function handleDomMutations(mutations) {
 }
 
 function startObserver() {
-  if (domObserver || !document.body) return;
-  domObserver = new MutationObserver(handleDomMutations);
-  domObserver.observe(document.body, { childList: true, subtree: true });
+  if (observerScope || !document.body) return;
+  observerScope = createLifecycleScope();
+  observerScope.observe(document.body, { childList: true, subtree: true }, handleDomMutations);
 }
 
 export function disposeObservers() {
-  domObserver?.disconnect();
-  domObserver = null;
+  observerScope?.dispose();
+  observerScope = null;
   queuedGalleryRoots.clear();
   queuedViewers.clear();
   topbarSyncQueued = false;

@@ -21,6 +21,8 @@ let loadedChatKey = null;
 let lastChatSignature = '';
 let selectedNodeId = null;
 let syncTimer = null;
+let syncFrame = 0;
+let queuedSyncForce = false;
 let persistTimer = null;
 let listenersBound = false;
 let generationActive = false;
@@ -37,6 +39,7 @@ let jumpInProgress = false;
 let persistRevision = 0;
 let persistQueue = Promise.resolve();
 let chatStateWatcher = null;
+let chatStateWatcherStopTimer = null;
 let observedChatIdentity = null;
 let observedChatState = '';
 let chatDomWatcher = null;
@@ -68,6 +71,44 @@ let pendingBranchGenerationScrollAnchor = null;
 let graphHydration = null;
 const objectIdentityTokens = new WeakMap();
 let nextObjectIdentityToken = 1;
+
+// Lifecycle events can arrive in bursts (for example CHAT_LOADED followed by
+// CHAT_CHANGED and a series of DOM commits). Preserve the immediate paths
+// used by navigation/deletion, but coalesce ordinary refresh requests into a
+// single settled-frame reconciliation.
+function scheduleGraphSync(force = true, delay = 0) {
+    queuedSyncForce ||= force;
+    const run = () => {
+        syncTimer = null;
+        syncFrame = 0;
+        const shouldForce = queuedSyncForce;
+        queuedSyncForce = false;
+        syncGraph(shouldForce);
+    };
+    if (delay > 0) {
+        window.clearTimeout(syncTimer);
+        syncTimer = window.setTimeout(run, delay);
+        return;
+    }
+    window.clearTimeout(syncTimer);
+    syncTimer = null;
+    if (syncFrame) return;
+    if (typeof window.requestAnimationFrame === 'function') syncFrame = window.requestAnimationFrame(run);
+    else syncTimer = window.setTimeout(run, 0);
+}
+
+function armChatStateWatcher(duration = 2500) {
+    startChatStateWatcher();
+    window.clearTimeout(chatStateWatcherStopTimer);
+    // The DOM/lifecycle listeners are the normal source of truth. Keep the
+    // polling fallback awake only while native chat loading can be unsettled;
+    // a later relevant event simply extends this short recovery window.
+    chatStateWatcherStopTimer = window.setTimeout(() => {
+        if (panel?.classList.contains('stplus-branching-window-open')) return;
+        window.clearInterval(chatStateWatcher);
+        chatStateWatcher = null;
+    }, duration);
+}
 
 function getObjectIdentityToken(value) {
     if (!value || typeof value !== 'object') return 'none';
@@ -361,7 +402,7 @@ function scheduleSettledSwipeControlRefresh() {
     // Reconcile through the short, bounded DOM-settlement window instead.
     settledSwipeControlRefreshTimers.forEach((timer) => window.clearTimeout(timer));
     settledSwipeControlRefreshTimers = [0, SYNC_DELAY, 240, 600, 1200].map((delay) => window.setTimeout(() => {
-        if (canInteractWithSwipeControls()) syncGraph(true);
+        if (canInteractWithSwipeControls()) scheduleGraphSync(true);
     }, delay));
 }
 
@@ -475,6 +516,7 @@ function startChatDomWatcher() {
     const schedule = () => {
         window.clearTimeout(chatDomSyncTimer);
         chatDomSyncTimer = window.setTimeout(() => { void reconcile(); }, 180);
+        armChatStateWatcher();
     };
     const reconcile = async () => {
         if (!settings?.branchingChatsEnabled) return;
@@ -2298,6 +2340,11 @@ function getToolbarHost() {
 function openWindow() {
     if (!getChatKey()) return;
     if (!panel) createWindow();
+    // While the tree is visible, retain the compatibility watcher. It covers
+    // older SillyTavern paths that replace the live chat without a lifecycle
+    // event; closing the tree returns it to the short-lived recovery mode.
+    startChatStateWatcher();
+    window.clearTimeout(chatStateWatcherStopTimer);
     restoreTreeView();
     syncGraph(true);
     panel.classList.add('stplus-branching-window-open');
@@ -2312,6 +2359,7 @@ function closeWindow() {
     // The graph is rebuilt on the next open/load. Clear rendered nodes now so
     // an out-of-order lifecycle event can never leave the previous chat visible.
     clearTreeViewport();
+    armChatStateWatcher(1200);
 }
 
 function selectNode(nodeId) {
@@ -3232,8 +3280,8 @@ function bindEvents() {
     const eventSources = [...new Set([context?.eventSource, liveContext?.eventSource]
         .filter((value) => value && typeof value.on === 'function'))];
     const scheduleSync = (delay = SYNC_DELAY) => {
-        window.clearTimeout(syncTimer);
-        syncTimer = window.setTimeout(() => syncGraph(true), delay);
+        armChatStateWatcher();
+        scheduleGraphSync(true, delay);
     };
     const onGenerationStarted = () => {
         generationActive = true;
@@ -3570,7 +3618,7 @@ export function initialize(stContext, stSettings) {
     settings = stSettings;
     createWindow();
     bindEvents();
-    startChatStateWatcher();
+    armChatStateWatcher(5000);
     startChatDomWatcher();
 }
 
@@ -3587,6 +3635,7 @@ export function refresh() {
         return;
     }
     installButton();
+    armChatStateWatcher();
     centerActiveNodePending = true;
     syncGraph();
     render();
