@@ -14,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-const MODULE_CACHE_VERSION = '0.5.285';
+const MODULE_CACHE_VERSION = '0.5.286';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -40,11 +40,12 @@ const MODULE_CACHE_VERSION = '0.5.285';
         window[RUNTIME_KEY] = runtime;
 
         try {
-            const [settingsStore, greetingMods, greetingTags, lorebookMods, branchingChats, chatVisibleEdit, streamingScroll, chatHistory, personaCombination, characterDescriptionTags, characterInstructions, chatCounts, settingsPanel, movingUiResize, movingUiDrag, movingUiFront, movingUiWindowManager, gallery] = await Promise.all([
+            const [settingsStore, greetingMods, greetingTags, lorebookMods, chatLorebooks, branchingChats, chatVisibleEdit, streamingScroll, chatHistory, personaCombination, characterDescriptionTags, characterInstructions, chatCounts, settingsPanel, movingUiResize, movingUiDrag, movingUiFront, movingUiWindowManager, gallery] = await Promise.all([
                 loadModule('settings-store'),
                 loadModule('greeting-mods'),
                 loadModule('greeting-tags'),
                 loadModule('lorebook-mods'),
+                loadModule('chat-lorebooks'),
                 loadModule('branching-chats'),
                 loadModule('chat-visible-edit'),
                 loadModule('streaming-scroll'),
@@ -69,6 +70,7 @@ const MODULE_CACHE_VERSION = '0.5.285';
             greetingMods.initialize(settings);
             greetingTagsApi.initialize(context, settings);
             lorebookMods.initialize(context, settings);
+            chatLorebooks.initialize(context, settings);
             branchingChats.initialize(context, settings);
             chatVisibleEdit.initialize(context, settings);
             streamingScroll.initialize(context);
@@ -92,6 +94,7 @@ const MODULE_CACHE_VERSION = '0.5.285';
                 onCharacterInstructionsChanged: () => characterInstructions.refresh(),
                 onChatHistoryChanged: () => chatHistory.refresh(),
                 onLorebookModsChanged: () => lorebookMods.refresh(),
+                onChatLorebooksChanged: () => chatLorebooks.refresh(),
                 onMovingUiResizeChanged: () => movingUiResize.refresh(),
                 onMovingUiDragChanged: () => movingUiDrag.refresh(),
                 onMovingUiBringToFrontChanged: () => movingUiFront.refresh(),
@@ -107,6 +110,7 @@ const MODULE_CACHE_VERSION = '0.5.285';
                 greetingMods.refresh();
                 greetingTagsApi.refresh();
                 lorebookMods.refresh();
+                chatLorebooks.refresh();
                 // Branching chats owns its own chat lifecycle and graph
                 // synchronization. Do not refresh it for unrelated UI
                 // mutations such as MovingUI z-index changes.

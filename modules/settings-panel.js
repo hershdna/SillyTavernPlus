@@ -237,6 +237,15 @@ function createSettingsWindow() {
             callbacks?.onLorebookModsChanged?.();
         },
     ));
+    worldInfoSection.append(createCheckbox(
+        'stplus-chat-lorebooks-enabled',
+        'Chat Lorebooks',
+        'Select multiple lorebooks for an individual chat without changing global or character lorebooks.',
+        (enabled) => {
+            settings.chatLorebooksEnabled = enabled;
+            callbacks?.onChatLorebooksChanged?.();
+        },
+    ));
     body.append(worldInfoSection);
 
     const charactersSection = createSettingsSection('Characters');
@@ -434,6 +443,8 @@ export function refresh() {
     const movingUiOpenOnTopCheckbox = document.getElementById('stplus-movingui-open-on-top-enabled');
     const movingUiUnboundedResizeCheckbox = document.getElementById('stplus-movingui-unbounded-resize-enabled');
     if (lorebookCheckbox) lorebookCheckbox.checked = settings.lorebookModsEnabled;
+    const chatLorebooksCheckbox = document.getElementById('stplus-chat-lorebooks-enabled');
+    if (chatLorebooksCheckbox) chatLorebooksCheckbox.checked = settings.chatLorebooksEnabled;
     if (greetingCheckbox) greetingCheckbox.checked = settings.greetingModsEnabled;
     if (greetingTagsCheckbox) greetingTagsCheckbox.checked = settings.greetingTagsEnabled;
     if (galleryCheckbox) galleryCheckbox.checked = settings.galleryEnabled;

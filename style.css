@@ -1292,6 +1292,26 @@ body[data-generating="true"] .stplus-branch-swipe-controls {
 }
 
 /* Persona combination --------------------------------------------------- */
+.stplus-chat-lorebooks {
+    gap: 6px;
+    margin: 8px 0;
+    padding: 8px;
+    border: 1px solid var(--SmartThemeBorderColor, #555);
+    border-radius: 5px;
+}
+
+.stplus-chat-lorebooks-select {
+    min-height: 7em;
+    width: 100%;
+}
+
+.stplus-chat-lorebooks-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
 #user_avatar_block .avatar-container {
     position: relative;
 }
