@@ -39,9 +39,16 @@ const originalResizeConstraints = new Map();
 // of truth. Late content/layout work must not move that rectangle.
 const resizedPanels = new WeakSet();
 const activeResizes = new WeakSet();
+let nativeResizePersistenceBound = false;
+let nativeResizeProbe = null;
 
 function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
+}
+
+export function didPanelDimensionsChange(before, after) {
+    return Math.abs(Number(before?.width) - Number(after?.width)) >= 0.5
+        || Math.abs(Number(before?.height) - Number(after?.height)) >= 0.5;
 }
 
 function isMovingUiActive() {
@@ -116,6 +123,41 @@ function saveMovingUiState(panel) {
     resizedPanels.add(panel);
     context.saveSettingsDebounced?.();
     context.eventSource?.emit?.('resizeUI', panel.id);
+}
+
+function bindNativeResizePersistence() {
+    if (nativeResizePersistenceBound) return;
+    nativeResizePersistenceBound = true;
+
+    // Some native/third-party windows expose their own resize edge. That edge
+    // does not use ST+'s corner handles, but it must write the same canonical
+    // state. Otherwise a later generation-complete layout refresh restores a
+    // stale pre-resize rectangle. Watch only a complete user pointer gesture
+    // and only persist it if the panel's dimensions actually changed.
+    document.addEventListener('pointerdown', (event) => {
+        if (!isMovingUiActive() || (event.button !== undefined && event.button !== 0)) return;
+        const target = event.target;
+        const panel = target instanceof Element ? target.closest(MOVINGUI_PANEL_SELECTOR) : null;
+        if (!(panel instanceof HTMLElement) || !managedPanels.has(panel)) return;
+        nativeResizeProbe = {
+            pointerId: event.pointerId,
+            panel,
+            rect: panel.getBoundingClientRect(),
+        };
+    }, true);
+    document.addEventListener('pointerup', (event) => {
+        if (!nativeResizeProbe || nativeResizeProbe.pointerId !== event.pointerId) return;
+        const { panel, rect } = nativeResizeProbe;
+        nativeResizeProbe = null;
+        if (!panel.isConnected) return;
+        const current = panel.getBoundingClientRect();
+        if (!didPanelDimensionsChange(rect, current)) return;
+        preserveResponsiveMovingUiDimensions(panel, current.width, current.height);
+        saveMovingUiState(panel);
+    }, true);
+    document.addEventListener('pointercancel', (event) => {
+        if (nativeResizeProbe?.pointerId === event.pointerId) nativeResizeProbe = null;
+    }, true);
 }
 
 // Global UI refreshes occur after third-party windows update their contents.
@@ -313,6 +355,7 @@ function removeAllHandles() {
 export function initialize(stContext, stSettings) {
     context = stContext;
     settings = stSettings;
+    bindNativeResizePersistence();
 }
 
 export function refresh() {

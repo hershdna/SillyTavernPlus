@@ -23,7 +23,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/movingui-resize.js'), 'utf8')
         .replace(/^import .*;\r?\n/gm, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { restoreSavedViewportPosition };', sandbox);
+    vm.runInContext(source + '\nthis.api = { restoreSavedViewportPosition, didPanelDimensionsChange };', sandbox);
     return { api: sandbox.api, FakeElement };
 }
 
@@ -71,4 +71,16 @@ test('shared MovingUI restores a user-resized window after a late layout pass', 
     assert.equal(panel.style.width, '640px');
     assert.equal(panel.style.height, '480px');
     assert.equal(panel.style.preservedDimensions, '640x480');
+});
+
+test('native MovingUI resize persistence ignores drag gestures that do not change size', () => {
+    const { api } = loadApi();
+    assert.equal(api.didPanelDimensionsChange(
+        { width: 640, height: 480 },
+        { width: 640.2, height: 480.2 },
+    ), false);
+    assert.equal(api.didPanelDimensionsChange(
+        { width: 640, height: 480 },
+        { width: 640, height: 481 },
+    ), true);
 });
