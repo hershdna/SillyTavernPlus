@@ -11,7 +11,10 @@ function loadApi() {
         document: {},
         window: {},
         getComputedStyle: () => ({}),
-        preserveResponsiveMovingUiDimensions: () => true,
+        preserveResponsiveMovingUiDimensions(panel, width, height) {
+            panel.style.preservedDimensions = `${width}x${height}`;
+            return true;
+        },
         setPanelViewportPosition(panel, left, top) {
             panel.style.left = `${left}px`;
             panel.style.top = `${top}px`;
@@ -46,4 +49,26 @@ test('shared MovingUI restore leaves an anchored panel alone', () => {
         getBoundingClientRect: () => ({ left: 240.2, top: 160.2 }),
     });
     assert.equal(api.restoreSavedViewportPosition(panel, { left: 240, top: 160 }), false);
+});
+
+test('shared MovingUI restores a user-resized window after a late layout pass', () => {
+    const { api, FakeElement } = loadApi();
+    const panel = Object.assign(new FakeElement(), {
+        id: 'shared-window',
+        style: {},
+        getBoundingClientRect: () => ({ left: 600, top: 400, width: 982, height: 720 }),
+    });
+
+    assert.equal(api.restoreSavedViewportPosition(panel, {
+        left: 240,
+        top: 160,
+        width: 640,
+        height: 480,
+        stplusMovingUiUserSized: true,
+    }), true);
+    assert.equal(panel.style.left, '240px');
+    assert.equal(panel.style.top, '160px');
+    assert.equal(panel.style.width, '640px');
+    assert.equal(panel.style.height, '480px');
+    assert.equal(panel.style.preservedDimensions, '640x480');
 });

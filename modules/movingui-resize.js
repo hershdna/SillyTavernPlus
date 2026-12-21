@@ -119,19 +119,37 @@ function saveMovingUiState(panel) {
 }
 
 // Global UI refreshes occur after third-party windows update their contents.
-// Most panels keep their viewport rectangle naturally, but a few layouts can
-// shift a fixed/absolute child after a user resize. Restore only left/top from
-// the canonical native MovingUI state; width and height stay untouched so the
-// content update itself is not interfered with.
+// Most panels keep their viewport rectangle naturally, but a late native
+// layout pass (notably after a streamed message completes) can replace the
+// dimensions as well as the position. A panel the user explicitly resized has
+// an authoritative saved rectangle, so restore the complete rectangle rather
+// than letting that content refresh undo the user's size.
 export function restoreSavedViewportPosition(panel, savedState = context?.powerUserSettings?.movingUIState?.[panel?.id]) {
     if (!(panel instanceof HTMLElement) || !savedState || typeof savedState !== 'object') return false;
     const left = Number(savedState.left);
     const top = Number(savedState.top);
-    if (!Number.isFinite(left) || !Number.isFinite(top)) return false;
     const rect = panel.getBoundingClientRect();
-    if (Math.abs(rect.left - left) < 0.5 && Math.abs(rect.top - top) < 0.5) return false;
-    setPanelViewportPosition(panel, left, top);
-    return true;
+    let restored = false;
+    if (Number.isFinite(left) && Number.isFinite(top)
+        && (Math.abs(rect.left - left) >= 0.5 || Math.abs(rect.top - top) >= 0.5)) {
+        setPanelViewportPosition(panel, left, top);
+        restored = true;
+    }
+
+    if (savedState.stplusMovingUiUserSized === true) {
+        const width = Number(savedState.width);
+        const height = Number(savedState.height);
+        if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+            if (Math.abs(rect.width - width) >= 0.5 || Math.abs(rect.height - height) >= 0.5) {
+                panel.style.width = `${Math.round(width)}px`;
+                panel.style.height = `${Math.round(height)}px`;
+                restored = true;
+            }
+            // This also defeats a later narrow-viewport !important rule.
+            preserveResponsiveMovingUiDimensions(panel, width, height);
+        }
+    }
+    return restored;
 }
 
 function addResizeHandles(panel) {
