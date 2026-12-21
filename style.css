@@ -369,6 +369,22 @@ body:not(.movingUI) .stplus-movingui-resize-handle {
     cursor: nwse-resize;
 }
 
+/* Native SillyTavern makes every #movingDivs child full-screen below 1000px.
+   That is correct for touch/mobile UI, but a desktop-sized MovingUI session
+   can cross that breakpoint after a browser resize. Once a user has resized a
+   window, preserve that exact rectangle across content refreshes (including
+   slideshow playback) instead of letting the responsive fallback reclaim it. */
+@media screen and (max-width: 1000px) {
+    body.movingUI #movingDivs > div[data-stplus-moving-ui-user-sized="1"] {
+        min-width: 100px !important;
+        min-height: 100px !important;
+        max-width: none !important;
+        max-height: none !important;
+        width: var(--stplus-movingui-width) !important;
+        height: var(--stplus-movingui-height) !important;
+    }
+}
+
 /* Keep ST+ headers positioned so the native-looking MovingUI grip sits beside
    the close control without changing the native grip's appearance. */
 .stplus-movingui-header {

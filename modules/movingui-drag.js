@@ -56,6 +56,19 @@ const DIMENSIONAL_MOVINGUI_STYLE_PROPERTIES = new Set([
     'height',
 ]);
 
+// SillyTavern's narrow-viewport stylesheet intentionally forces every
+// #movingDivs child to fill the screen.  Desktop MovingUI can still be active
+// in a narrow browser window, though.  Mark windows that the user explicitly
+// resized and give the stylesheet a pair of authoritative CSS variables so a
+// later content update cannot make that responsive rule win again.
+export function preserveResponsiveMovingUiDimensions(panel, width, height) {
+    if (!(panel instanceof HTMLElement) || !Number.isFinite(width) || !Number.isFinite(height)) return false;
+    panel.dataset.stplusMovingUiUserSized = '1';
+    panel.style.setProperty('--stplus-movingui-width', `${Math.round(width)}px`);
+    panel.style.setProperty('--stplus-movingui-height', `${Math.round(height)}px`);
+    return true;
+}
+
 let context = null;
 let settings = null;
 let lifecycleListenersBound = false;
@@ -111,6 +124,11 @@ export function applySavedMovingUiState(panel) {
         && (Object.hasOwn(savedState, 'left') || Object.hasOwn(savedState, 'top'))) {
         panel.style.transform = 'none';
         applied = true;
+    }
+    if (savedState.stplusMovingUiUserSized === true) {
+        const width = Number(savedState.width);
+        const height = Number(savedState.height);
+        preserveResponsiveMovingUiDimensions(panel, width, height);
     }
     if (applied && panel.matches('.stplus-chat-history-window')) clampChatHistoryPanel(panel);
     return applied;

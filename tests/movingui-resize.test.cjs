@@ -11,6 +11,7 @@ function loadApi() {
         document: {},
         window: {},
         getComputedStyle: () => ({}),
+        preserveResponsiveMovingUiDimensions: () => true,
         setPanelViewportPosition(panel, left, top) {
             panel.style.left = `${left}px`;
             panel.style.top = `${top}px`;

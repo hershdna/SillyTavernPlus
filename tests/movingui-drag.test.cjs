@@ -17,7 +17,7 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/movingui-drag.js'), 'utf8')
         .replace(/^import .*;\r?\n/gm, '')
         .replace(/^export /gm, '');
-    vm.runInContext(source + '\nthis.api = { getContainingBlockPosition, setPanelViewportPosition };', sandbox);
+    vm.runInContext(source + '\nthis.api = { getContainingBlockPosition, setPanelViewportPosition, preserveResponsiveMovingUiDimensions };', sandbox);
     return { api: sandbox.api, FakeElement };
 }
 
@@ -51,4 +51,20 @@ test('fixed panels without a transformed containing block retain viewport pixels
 
     assert.equal(panel.style.left, '460px');
     assert.equal(panel.style.top, '590px');
+});
+
+test('user-resized MovingUI panels retain responsive geometry variables', () => {
+    const { api, FakeElement } = loadApi();
+    const properties = {};
+    const panel = Object.assign(new FakeElement(), {
+        dataset: {},
+        style: {
+            setProperty(name, value) { properties[name] = value; },
+        },
+    });
+
+    assert.equal(api.preserveResponsiveMovingUiDimensions(panel, 640.4, 480.6), true);
+    assert.equal(panel.dataset.stplusMovingUiUserSized, '1');
+    assert.equal(properties['--stplus-movingui-width'], '640px');
+    assert.equal(properties['--stplus-movingui-height'], '481px');
 });

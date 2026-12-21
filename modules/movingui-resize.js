@@ -1,4 +1,4 @@
-import { applySavedMovingUiState, normalizePanelPosition, setPanelViewportPosition } from './movingui-drag.js';
+import { applySavedMovingUiState, normalizePanelPosition, preserveResponsiveMovingUiDimensions, setPanelViewportPosition } from './movingui-drag.js';
 
 const RESIZE_HANDLE_CLASS = 'stplus-movingui-resize-handle';
 const READY_ATTRIBUTE = 'data-stplus-movingui-resize-ready';
@@ -110,6 +110,7 @@ function saveMovingUiState(panel) {
         height: Math.round(rect.height),
         margin: 'unset',
         transform: panel.style.transform || 'none',
+        stplusMovingUiUserSized: panel.dataset.stplusMovingUiUserSized === '1',
     };
     panel.dataset.dragged = 'true';
     resizedPanels.add(panel);
@@ -197,6 +198,7 @@ function addResizeHandles(panel) {
         setPanelViewportPosition(panel, left, top);
         panel.style.width = `${Math.round(width)}px`;
         panel.style.height = `${Math.round(height)}px`;
+        preserveResponsiveMovingUiDimensions(panel, width, height);
         stopEvent(event);
     };
 
@@ -214,6 +216,11 @@ function addResizeHandles(panel) {
                 return;
             }
             const rect = normalizePanelPosition(panel);
+            // Claim the current rectangle before reading constraints. On a
+            // narrow desktop viewport, SillyTavern's mobile CSS otherwise
+            // reports the viewport width as this window's minimum width,
+            // making an explicit resize immediately snap back to full size.
+            preserveResponsiveMovingUiDimensions(panel, rect.width, rect.height);
             activeResizes.add(panel);
             const styles = getComputedStyle(panel);
             resizeState = {
