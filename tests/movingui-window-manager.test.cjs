@@ -7,6 +7,7 @@ const path = require('node:path');
 function loadApi() {
     const sandbox = vm.createContext({ console, window: { innerWidth: 1200, innerHeight: 800 }, document: {} });
     const source = fs.readFileSync(path.join(__dirname, '../modules/movingui-window-manager.js'), 'utf8')
+        .replace(/^import .*;\r?\n/gm, "const MOVINGUI_FLOATING_PANEL_SELECTOR = '#example-window';\n")
         .replace(/^export /gm, '');
     vm.runInContext(source + '\nthis.api = { getResetGeometry, resetWindowGeometry };', sandbox);
     return sandbox.api;

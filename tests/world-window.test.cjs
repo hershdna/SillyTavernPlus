@@ -65,6 +65,7 @@ test('shared drag module does not add a second handle to an already draggable wi
     const sandbox = {};
     vm.createContext(sandbox);
     const source = fs.readFileSync(path.join(__dirname,'../modules/movingui-drag.js'),'utf8')
+        .replace(/^import .*movingui-panels.*;\r?\n/gm, "const MOVINGUI_DRAG_PANEL_SELECTOR = '.stplus-settings-window'; const MOVINGUI_SAVED_STATE_PANEL_SELECTOR = '.stplus-settings-window';\n")
         .replace(/^import .*;\r?\n/gm, '')
         .replace(/export function /g,'function ');
     vm.runInContext(source+'\nthis.add = addDragHandle; this.selector = MOVINGUI_PANEL_SELECTOR;',sandbox);

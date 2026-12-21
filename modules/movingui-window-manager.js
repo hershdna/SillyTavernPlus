@@ -1,36 +1,9 @@
 const WINDOW_ID = 'stplus-movingui-window-manager';
 const WINDOW_LIST_ID = 'stplus-movingui-window-list';
 const REFRESH_ATTRIBUTE_FILTER = ['class', 'style', 'hidden', 'aria-hidden', 'data-dragged'];
-const MOVING_UI_WINDOW_SELECTOR = [
-    '#sheld',
-    '#left-nav-panel',
-    '#right-nav-panel',
-    '#WorldInfo',
-    '#floatingPrompt',
-    '#logprobsViewer',
-    '#cfgConfig',
-    '#expression-holder',
-    '#groupMemberListPopout',
-    '#summaryExtensionPopout',
-    '#gallery',
-    '#movingDivs > *',
-    '#top-settings-holder .drawer-content',
-    '#top-bar .drawer-content',
-    '#options',
-    '#extensionsMenu',
-    '#character_popup',
-    '#select_chat_popup',
-    '.stplus-settings-window',
-    '.stplus-branching-window',
-    '.stplus-chat-history-window',
-    '#rawPromptPopup',
-    '.popup .popper-modal',
-    '.ui-dialog',
-    '.ui-autocomplete',
-    '[role="dialog"]',
-    '.popup',
-    '[data-dragged]',
-].join(',');
+import { MOVINGUI_FLOATING_PANEL_SELECTOR } from './movingui-panels.js';
+
+const MOVING_UI_WINDOW_SELECTOR = MOVINGUI_FLOATING_PANEL_SELECTOR;
 const RESETTABLE_STYLES = ['top', 'left', 'right', 'bottom', 'height', 'width', 'margin', 'transform'];
 const RESET_VIEWPORT_RATIO = 0.8;
 
@@ -160,6 +133,7 @@ function setCenteredViewportPosition(panelToReset, left, top) {
 
 function closeWindow() {
     panel?.classList.remove('stplus-movingui-window-manager-open');
+    unbindObserver();
 }
 
 function createButton(label, title, onClick) {
@@ -250,6 +224,7 @@ function createWindow() {
 
 function openWindow() {
     createWindow().classList.add('stplus-movingui-window-manager-open');
+    bindObserver();
     renderList(true);
 }
 
@@ -275,15 +250,25 @@ function bindObserver() {
     });
 }
 
+function unbindObserver() {
+    observer?.disconnect();
+    observer = null;
+}
+
+function isOpen() {
+    return panel?.classList.contains('stplus-movingui-window-manager-open') === true;
+}
+
 export function initialize(stContext) {
     context = stContext;
     createWindow();
-    bindObserver();
     renderList(true);
 }
 
 export function refresh() {
     createWindow();
+    if (isOpen()) bindObserver();
+    else unbindObserver();
     renderList();
 }
 

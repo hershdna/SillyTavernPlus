@@ -21,6 +21,7 @@ function loadApi() {
         },
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/movingui-resize.js'), 'utf8')
+        .replace(/^import .*movingui-panels.*;\r?\n/gm, "const MOVINGUI_RESIZE_PANEL_SELECTOR = '#shared-window'; const MOVINGUI_RESIZE_EXCLUDED_SELECTOR = '#excluded';\n")
         .replace(/^import .*;\r?\n/gm, '')
         .replace(/^export /gm, '');
     vm.runInContext(source + '\nthis.api = { restoreSavedViewportPosition, didPanelDimensionsChange };', sandbox);

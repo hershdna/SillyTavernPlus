@@ -1,38 +1,6 @@
-// MovingUI windows from SillyTavern and third-party extensions are generally
-// siblings under #movingDivs, but native drawers and common dialog roots can
-// be mounted elsewhere in the document. Keep this list intentionally focused
-// on floating UI so regular page content is never reordered.
-const MOVINGUI_PANEL_SELECTOR = [
-    '#sheld',
-    '#left-nav-panel',
-    '#right-nav-panel',
-    '#WorldInfo',
-    '#floatingPrompt',
-    '#completion_prompt_manager_popup',
-    '#logprobsViewer',
-    '#cfgConfig',
-    '#expression-holder',
-    '#groupMemberListPopout',
-    '#summaryExtensionPopout',
-    '#gallery',
-    '#movingDivs > *',
-    '.stplus-settings-window',
-    '#top-settings-holder .drawer-content',
-    '#top-bar .drawer-content',
-    '#options',
-    '#extensionsMenu',
-    '#character_popup',
-    '#select_chat_popup',
-    '.stplus-branching-window',
-    '.stplus-chat-history-window',
-    '#rawPromptPopup',
-    '.popup .popper-modal',
-    '.ui-dialog',
-    '.ui-autocomplete',
-    '[role="dialog"]',
-    '.popup',
-    '[data-dragged]',
-].join(',');
+import { MOVINGUI_FLOATING_PANEL_SELECTOR } from './movingui-panels.js';
+
+const MOVINGUI_PANEL_SELECTOR = MOVINGUI_FLOATING_PANEL_SELECTOR;
 
 const MAIN_TEXT_PANEL_SELECTOR = '#sheld';
 // SillyTavern's Chat Completion Prompt Manager editor has a hard-coded

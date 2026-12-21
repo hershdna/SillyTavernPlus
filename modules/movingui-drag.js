@@ -1,13 +1,9 @@
 import { saveSettings } from '/script.js';
+import { MOVINGUI_DRAG_PANEL_SELECTOR, MOVINGUI_SAVED_STATE_PANEL_SELECTOR } from './movingui-panels.js';
 
 const DRAG_HANDLE_CLASS = 'stplus-movingui-drag-handle';
 const READY_ATTRIBUTE = 'data-stplus-movingui-drag-ready';
-const MOVINGUI_PANEL_SELECTOR = [
-    '.stplus-settings-window',
-    '.stplus-branching-window',
-    '.stplus-chat-history-window',
-    '.galleryImageDraggable',
-].join(',');
+const MOVINGUI_PANEL_SELECTOR = MOVINGUI_DRAG_PANEL_SELECTOR;
 
 const LATE_LOADED_PANEL_SELECTOR = [
     MOVINGUI_PANEL_SELECTOR,
@@ -19,23 +15,7 @@ const LATE_LOADED_PANEL_SELECTOR = [
 // their own layout pass. The resize manager already discovers those panels;
 // include the same set here so the saved geometry can be reapplied once the
 // DOM has settled, without giving native panels an ST+ drag handle.
-const SAVED_STATE_PANEL_SELECTOR = [
-    '#sheld',
-    '#left-nav-panel',
-    '#right-nav-panel',
-    '#WorldInfo',
-    '#floatingPrompt',
-    '#logprobsViewer',
-    '#cfgConfig',
-    '#expression-holder',
-    '#groupMemberListPopout',
-    '#summaryExtensionPopout',
-    '#gallery',
-    '.galleryImageDraggable',
-    '#movingDivs > div',
-    MOVINGUI_PANEL_SELECTOR,
-    '[data-dragged]',
-].join(',');
+const SAVED_STATE_PANEL_SELECTOR = MOVINGUI_SAVED_STATE_PANEL_SELECTOR;
 
 const SAVED_MOVINGUI_STYLE_PROPERTIES = [
     'top',

@@ -1,29 +1,13 @@
 import { applySavedMovingUiState, normalizePanelPosition, preserveResponsiveMovingUiDimensions, setPanelViewportPosition } from './movingui-drag.js';
+import { MOVINGUI_RESIZE_EXCLUDED_SELECTOR, MOVINGUI_RESIZE_PANEL_SELECTOR } from './movingui-panels.js';
 
 const RESIZE_HANDLE_CLASS = 'stplus-movingui-resize-handle';
 const READY_ATTRIBUTE = 'data-stplus-movingui-resize-ready';
 
 // These are the panels managed by SillyTavern's MovingUI implementation.
 // #movingDivs also covers windows created by third-party extensions.
-const MOVINGUI_PANEL_SELECTOR = [
-    '#sheld',
-    '#left-nav-panel',
-    '#right-nav-panel',
-    '#WorldInfo',
-    '#floatingPrompt',
-    '#logprobsViewer',
-    '#cfgConfig',
-    '#expression-holder',
-    '#groupMemberListPopout',
-    '#summaryExtensionPopout',
-    '#gallery',
-    '#movingDivs > div',
-    '.stplus-branching-window',
-    '.stplus-chat-history-window',
-    '[data-dragged]',
-].join(',');
-
-const EXCLUDED_PANEL_SELECTOR = '#WorldInfo, .stplus-settings-window';
+const MOVINGUI_PANEL_SELECTOR = MOVINGUI_RESIZE_PANEL_SELECTOR;
+const EXCLUDED_PANEL_SELECTOR = MOVINGUI_RESIZE_EXCLUDED_SELECTOR;
 const CORNERS = [
     ['nw', 'top left'],
     ['ne', 'top right'],

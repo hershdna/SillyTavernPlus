@@ -15,6 +15,7 @@ function loadApi() {
         getComputedStyle: () => ({ position: 'fixed' }),
     });
     const source = fs.readFileSync(path.join(__dirname, '../modules/movingui-drag.js'), 'utf8')
+        .replace(/^import .*movingui-panels.*;\r?\n/gm, "const MOVINGUI_DRAG_PANEL_SELECTOR = '.stplus-settings-window'; const MOVINGUI_SAVED_STATE_PANEL_SELECTOR = '.stplus-settings-window';\n")
         .replace(/^import .*;\r?\n/gm, '')
         .replace(/^export /gm, '');
     vm.runInContext(source + '\nthis.api = { getContainingBlockPosition, setPanelViewportPosition, preserveResponsiveMovingUiDimensions };', sandbox);

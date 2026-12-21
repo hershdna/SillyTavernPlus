@@ -42,7 +42,9 @@ function loadApi() {
         }),
     };
     vm.createContext(sandbox);
-    const source = fs.readFileSync(path.join(__dirname, '../modules/movingui-front.js'), 'utf8').replace(/^export /gm, '');
+    const source = fs.readFileSync(path.join(__dirname, '../modules/movingui-front.js'), 'utf8')
+        .replace(/^import .*;\r?\n/gm, "const MOVINGUI_FLOATING_PANEL_SELECTOR = '#completion_prompt_manager_popup';\n")
+        .replace(/^export /gm, '');
     vm.runInContext(`${source}\nthis.api = { initialize, handleClick, restoreZIndexes, selector: MOVINGUI_PANEL_SELECTOR };`, sandbox);
     sandbox.api.initialize({ powerUserSettings: { movingUI: true }, isMobile: () => false }, { movingUiBringToFrontEnabled: true, movingUiOpenOnTopEnabled: false });
     return { api: sandbox.api, popup, edit };
