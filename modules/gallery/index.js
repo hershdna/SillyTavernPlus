@@ -1,4 +1,4 @@
-import { initObservers, refreshObservers } from './observers.js';
+import { disposeObservers, initObservers, refreshObservers } from './observers.js';
 import { isGalleryEnabled } from './settings.js';
 
 const STYLE_ID = 'stplus-gallery-styles';
@@ -37,6 +37,8 @@ export function refresh() {
   }
 
   document.getElementById('stplus-gallery-topbar-button')?.remove();
+  disposeObservers();
+  observersStarted = false;
   document.querySelectorAll('.galleryImageDraggable[data-stplus-gallery-direct-slideshow="1"]').forEach((window) => window.remove());
   // Existing gallery windows retain listeners added by this module. Closing
   // them makes disabling immediate; the native gallery can be reopened later.

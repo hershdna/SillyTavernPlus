@@ -7,6 +7,12 @@ const PERFORMANCE_NOTICE = 'Open the full gallery in Character Library for bette
 const TOPBAR_BUTTON_ID = 'stplus-gallery-topbar-button';
 let performanceNoticeShown = false;
 let galleryFolderOpenInProgress = false;
+let domObserver = null;
+let queuedWorkFrame = 0;
+const queuedGalleryRoots = new Set();
+const queuedViewers = new Set();
+let topbarSyncQueued = false;
+let noticeElementSeen = false;
 
 function isPerformanceNotice(value) {
   return String(value ?? '').includes(PERFORMANCE_NOTICE);
@@ -32,27 +38,6 @@ function installPerformanceNoticeDeduper(attempt = 0) {
     wrapped._stplusGalleryPerformanceNoticeDeduper = true;
     toaster[method] = wrapped;
   });
-}
-
-function observePerformanceNoticeDuplicates() {
-  let noticeElementSeen = false;
-  const observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      for (const node of mutation.addedNodes) {
-        if (!(node instanceof HTMLElement)) continue;
-        const candidates = [
-          ...(node.matches('.toast, .popup, .dialogue_popup') ? [node] : []),
-          ...node.querySelectorAll('.toast, .popup, .dialogue_popup'),
-        ];
-        candidates.forEach((candidate) => {
-          if (!isPerformanceNotice(candidate.textContent)) return;
-          if (noticeElementSeen) candidate.remove();
-          else noticeElementSeen = true;
-        });
-      }
-    }
-  });
-  observer.observe(document.body, { childList: true, subtree: true });
 }
 
 function applyGalleryTitle() {
@@ -209,47 +194,105 @@ function installTopbarGalleryButton() {
   }
 }
 
-export function initObservers() {
-  installPerformanceNoticeDeduper();
-  observePerformanceNoticeDuplicates();
-  installCustomOrderFetchHook();
-  installTopbarGalleryButton();
-
-  const galleryObserver = new MutationObserver((mutations) => {
-    if (!isGalleryEnabled()) return;
-    applyGalleryTitle();
-    for (const mutation of mutations) {
-      for (const node of mutation.addedNodes) {
-        if (!(node instanceof HTMLElement)) continue;
-        if (node.matches?.('#gallery')) wireGallery(node);
-        node.querySelectorAll?.('#gallery')?.forEach(wireGallery);
-      }
-    }
-  });
-  galleryObserver.observe(document.body, { childList: true, subtree: true });
-  const topbarObserver = new MutationObserver(installTopbarGalleryButton);
-  topbarObserver.observe(document.body, { childList: true, subtree: true });
-  applyGalleryTitle();
-  document.querySelectorAll('#gallery').forEach(wireGallery);
-
-  const viewerObserver = new MutationObserver((muts) => {
-    if (!isGalleryEnabled()) return;
-    for (const m of muts) {
-      for (const n of m.addedNodes) {
-        if (!(n instanceof HTMLElement)) continue;
-        if (n.matches?.('.draggable.galleryImageDraggable')) wireViewer(n);
-        n.querySelectorAll?.('.draggable.galleryImageDraggable')?.forEach(wireViewer);
-      }
-    }
-  });
-  viewerObserver.observe(document.body, { childList: true, subtree: true });
-  document.querySelectorAll('.draggable.galleryImageDraggable').forEach(wireViewer);
+function queueFrame(callback) {
+  if (typeof window.requestAnimationFrame === 'function') return window.requestAnimationFrame(callback);
+  return window.setTimeout(callback, 0);
 }
 
-export function refreshObservers() {
+function collectMatches(node, selector, target) {
+  if (!(node instanceof HTMLElement)) return;
+  if (node.matches(selector)) target.add(node);
+  node.querySelectorAll(selector).forEach(element => target.add(element));
+}
+
+function processPerformanceNoticeNode(node) {
+  if (!(node instanceof HTMLElement)) return;
+  const candidates = [
+    ...(node.matches('.toast, .popup, .dialogue_popup') ? [node] : []),
+    ...node.querySelectorAll('.toast, .popup, .dialogue_popup'),
+  ];
+  candidates.forEach((candidate) => {
+    if (!isPerformanceNotice(candidate.textContent)) return;
+    if (noticeElementSeen) candidate.remove();
+    else noticeElementSeen = true;
+  });
+}
+
+function isTopbarMutation(mutation, node) {
+  const selector = '#top-settings-holder, #top-bar';
+  const target = mutation.target instanceof Element ? mutation.target : null;
+  if (target?.matches(selector) || target?.closest(selector)) return true;
+  return node instanceof Element && (node.matches(selector) || Boolean(node.querySelector(selector)));
+}
+
+function flushQueuedDomWork() {
+  queuedWorkFrame = 0;
+  if (!isGalleryEnabled()) {
+    queuedGalleryRoots.clear();
+    queuedViewers.clear();
+    topbarSyncQueued = false;
+    return;
+  }
+  if (topbarSyncQueued) installTopbarGalleryButton();
+  topbarSyncQueued = false;
+
+  const galleries = [...queuedGalleryRoots];
+  const viewers = [...queuedViewers];
+  queuedGalleryRoots.clear();
+  queuedViewers.clear();
+  if (galleries.length) applyGalleryTitle();
+  galleries.forEach(wireGallery);
+  viewers.forEach(wireViewer);
+}
+
+function scheduleQueuedDomWork() {
+  if (queuedWorkFrame) return;
+  queuedWorkFrame = queueFrame(flushQueuedDomWork);
+}
+
+function handleDomMutations(mutations) {
+  if (!isGalleryEnabled()) return;
+  for (const mutation of mutations) {
+    for (const node of mutation.addedNodes) {
+      if (!(node instanceof HTMLElement)) continue;
+      processPerformanceNoticeNode(node);
+      collectMatches(node, '#gallery', queuedGalleryRoots);
+      collectMatches(node, '.draggable.galleryImageDraggable', queuedViewers);
+      if (isTopbarMutation(mutation, node)) topbarSyncQueued = true;
+    }
+  }
+  if (topbarSyncQueued || queuedGalleryRoots.size || queuedViewers.size) scheduleQueuedDomWork();
+}
+
+function startObserver() {
+  if (domObserver || !document.body) return;
+  domObserver = new MutationObserver(handleDomMutations);
+  domObserver.observe(document.body, { childList: true, subtree: true });
+}
+
+export function disposeObservers() {
+  domObserver?.disconnect();
+  domObserver = null;
+  queuedGalleryRoots.clear();
+  queuedViewers.clear();
+  topbarSyncQueued = false;
+}
+
+export function initObservers() {
+  installPerformanceNoticeDeduper();
+  installCustomOrderFetchHook();
+  startObserver();
+  refreshObservers({ full: true });
+}
+
+// Full queries are intentionally limited to startup/re-enable. Mutation
+// handling wires only the newly-created root/viewer, avoiding repeated scans
+// of every thumbnail and slideshow window during normal UI rendering.
+export function refreshObservers({ full = false } = {}) {
   installTopbarGalleryButton();
   if (!isGalleryEnabled()) return;
   applyGalleryTitle();
+  if (!full) return;
   document.querySelectorAll('#gallery').forEach(wireGallery);
   document.querySelectorAll('.draggable.galleryImageDraggable').forEach(wireViewer);
 }
