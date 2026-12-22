@@ -1,6 +1,8 @@
 import { comfyRead, installImporter } from './comfy-workflows.js';
 
 const loaders = new Set(['LoraLoader', 'LoraLoaderModelOnly']);
+const modelOnlyTypes = new Set(['UNETLoader', 'UnetLoaderGGUF', 'UnetLoaderGGUFAdvanced', 'LoraLoaderModelOnly']);
+const modelOnly = node => modelOnlyTypes.has(node?.class_type);
 const normalize = name => name.replaceAll('\\', '/');
 const identity = (id, node) => JSON.stringify([id, node.class_type, node.inputs.lora_name]);
 
@@ -9,7 +11,7 @@ export function inspect(graph) {
     for (const [id, node] of Object.entries(graph)) {
         const { class_type: type, inputs } = node;
         if (!inputs || !type) continue;
-        if (['CheckpointLoaderSimple', 'CheckpointLoader'].includes(type)) targets.push(id);
+        if (modelOnly(node) || ['CheckpointLoaderSimple', 'CheckpointLoader'].includes(type)) targets.push(id);
         if (!loaders.has(type)) {
             if (/lora/i.test(type)) unsupported.push(type);
             continue;
@@ -27,9 +29,13 @@ export function inspect(graph) {
         const uses = Object.values(graph).flatMap(n => Object.values(n.inputs ?? {})
             .filter(link => Array.isArray(link) && String(link[0]) === id && [0, 1].includes(link[1]))
             .map(() => n));
-        const next = uses.find(n => n.class_type === 'LoraLoader');
+        const next = uses.find(n => loaders.has(n.class_type) && String(n.inputs.model?.[0]) === id);
         if (!next) continue;
         connected.add(id);
+        if (modelOnly(graph[id])) {
+            if (uses.length !== 1) ambiguous = true;
+            continue;
+        }
         if (uses.length !== 2 || uses.some(n => n !== next)
             || String(next.inputs.model?.[0]) !== id || String(next.inputs.clip?.[0]) !== id) ambiguous = true;
     }
@@ -61,11 +67,15 @@ export function applyLoras(graph, profile) {
     }
     if (!extra.length) return changed ? copy : graph;
     const consumers = Object.values(copy);
+    const onlyModel = modelOnly(graph[target]);
     let previous = target;
     let number = 0;
     for (const item of extra) {
         while (Object.hasOwn(copy, String(++number))) continue;
-        copy[number] = { class_type: 'LoraLoader', inputs: {
+        copy[number] = onlyModel ? {
+            class_type: 'LoraLoaderModelOnly',
+            inputs: { model: [previous, 0], lora_name: item.name, strength_model: item.model },
+        } : { class_type: 'LoraLoader', inputs: {
             model: [previous, 0], clip: [previous, 1], lora_name: item.name,
             strength_model: item.model, strength_clip: item.clip,
         } };
@@ -74,7 +84,7 @@ export function applyLoras(graph, profile) {
     let linked = false;
     for (const node of consumers) {
         for (const link of Object.values(node.inputs ?? {})) {
-            if (Array.isArray(link) && String(link[0]) === target && [0, 1].includes(link[1])) {
+            if (Array.isArray(link) && String(link[0]) === target && (link[1] === 0 || (!onlyModel && link[1] === 1))) {
                 link[0] = previous;
                 linked = true;
             }
@@ -204,6 +214,7 @@ function render(body, graph, key) {
         const name = element(line, 'span', item.name, 'flex1');
         name.style.overflowWrap = 'anywhere';
         for (const prop of ['model', 'clip']) {
+            if (index !== undefined && prop === 'clip' && modelOnly(graph[profile.target || auto])) continue;
             if (item[prop] === undefined) continue;
             const label = element(line, 'label', prop === 'clip' ? 'CLIP ' : 'Model ');
             const field = element(label, 'input', '', 'text_pole');
@@ -236,10 +247,11 @@ function render(body, graph, key) {
     if (unsupported.length) element(body, 'small', 'Managed by workflow only – ' + unsupported.join(', '));
     element(body, 'strong', 'Additional');
     const select = element(body, 'select', '', 'text_pole');
-    select.add(new Option(auto ? 'Automatic · after #' + auto : 'Choose insertion point', ''));
+    select.add(new Option(auto ? 'Automatic · after #' + auto + ' · ' + graph[auto].class_type : 'Choose insertion point', ''));
     for (const id of targets) select.add(new Option('After #' + id + ' · ' + (graph[id]._meta?.title || graph[id].class_type), id));
     select.value = profile.target;
     select.onchange = () => { profile.target = select.value; save(); };
+    if (modelOnly(graph[profile.target || auto])) element(body, 'small', 'Model only · leaves the text encoder unchanged.');
     profile.extra.forEach((item, i) => itemRow(item, () => save(false),
         () => { profile.extra.splice(i, 1); save(); }, i));
     const add = row();

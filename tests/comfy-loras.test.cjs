@@ -9,6 +9,26 @@ const graph = {
   5: { class_type:'VAEDecode', inputs:{vae:['1',2]} },
 };
 const extra = { name:'b.safetensors', enabled:true, model:1, clip:0.4 };
+test('separate UNet and CLIP automatically chain model-only LoRAs', async () => {
+    const { inspect, applyLoras } = await api;
+    const split = {
+        62: { class_type:'CLIPLoader', inputs:{} },
+        66: { class_type:'UNETLoader', inputs:{} },
+        67: { class_type:'CLIPTextEncode', inputs:{clip:['62',0]} },
+        69: { class_type:'ModelSamplingAuraFlow', inputs:{model:['66',0]} },
+    };
+    assert.equal(inspect(split).auto, '66');
+    const result = applyLoras(split,{edits:{},extra:[extra,{...extra,name:'second'}]});
+    assert.equal(inspect(result).auto, '2');
+    assert.equal(result[1].class_type,'LoraLoaderModelOnly');
+    assert.deepEqual(result[1].inputs,{model:['66',0],lora_name:extra.name,strength_model:1});
+    assert.deepEqual(result[2].inputs.model,['1',0]);
+    assert.deepEqual(result[69].inputs.model,['2',0]);
+    assert.deepEqual(result[67],split[67]);
+    result[2].class_type = 'LoraLoader';
+    result[2].inputs.clip = ['62',0];
+    assert.equal(inspect(result).auto,'2');
+});
 test('chain additions preserve original graph, VAE and CLIP paths', async () => {
     const { applyLoras } = await api;
     const result = applyLoras(graph, { edits:{}, extra:[extra, extra, {...extra,name:'c'}] });
