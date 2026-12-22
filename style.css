@@ -1420,3 +1420,25 @@ body[data-generating="true"] .stplus-branch-swipe-controls {
         height: calc(100vh - 16px);
     }
 }
+dialog.stplus-comfy-import {
+    width: min(560px, 94vw);
+    max-height: 85vh;
+    overflow: auto;
+    background: var(--SmartThemeBlurTintColor);
+    color: var(--SmartThemeBodyColor);
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 12px;
+    padding: 16px;
+}
+.stplus-comfy-import label, .stplus-comfy-import footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-block: 6px;
+    overflow-wrap: anywhere;
+}
+.stplus-comfy-import label > :is(input, select) { width: 54%; min-width: 150px; max-width: 100%; }
+.stplus-comfy-import footer { position: sticky; bottom: 0; background: inherit; }
+.stplus-comfy-import section[hidden] { display: none; }

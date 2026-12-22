@@ -307,8 +307,8 @@ function createSettingsWindow() {
         },
     ));
     gallerySection.append(createCheckbox(
-        'stplus-comfy-enabled', 'ComfyUI LoRAs',
-        'Adjust workflow LoRAs and add models in Image Generation.',
+        'stplus-comfy-enabled', 'ComfyUI workflows and LoRAs',
+        'Import workflows and manage LoRAs in Image Generation.',
         enabled => {
             settings.comfyLorasEnabled = enabled;
             callbacks?.onComfyChanged?.();

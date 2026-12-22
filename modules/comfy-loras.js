@@ -1,3 +1,5 @@
+import { comfyRead, installImporter } from './comfy-workflows.js';
+
 const loaders = new Set(['LoraLoader', 'LoraLoaderModelOnly']);
 const normalize = name => name.replaceAll('\\', '/');
 const identity = (id, node) => JSON.stringify([id, node.class_type, node.inputs.lora_name]);
@@ -256,8 +258,7 @@ function render(body, graph, key) {
             if (!['http:', 'https:'].includes(url.protocol)) throw new Error();
             url.pathname = url.pathname.replace(/\/$/, '') + '/object_info/LoraLoader';
             if (catalog?.url !== url.href) {
-                const response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(8000) });
-                const info = await response.json();
+                const info = await comfyRead(sd().comfy_url, 'object_info/LoraLoader');
                 const files = info.LoraLoader.input.required.lora_name;
                 const names = files[0] === 'COMBO' ? files[1]?.options : files[0];
                 if (!Array.isArray(names) || !input.isConnected) throw new Error();
@@ -289,6 +290,7 @@ function render(body, graph, key) {
 
 export function refresh() {
     if (!settings.comfyLorasEnabled) {
+        document.getElementById('stplus-import-workflow')?.remove();
         panel?.remove();
         panel = null;
         revision++;
@@ -296,6 +298,7 @@ export function refresh() {
     }
     const workflow = document.getElementById('sd_comfy_workflow');
     if (!workflow || panel?.isConnected) return;
+    installImporter(context);
     panel = document.createElement('details');
     panel.id = 'stplus-comfy-loras';
     element(panel, 'summary', 'LoRAs');
