@@ -14,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-    const MODULE_CACHE_VERSION = '0.5.292';
+    const MODULE_CACHE_VERSION = '0.5.293';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -80,6 +80,8 @@
             characterInstructions.initialize(context, settings);
             chatCounts.initialize();
             gallery.initialize();
+            const comfy = await loadModule('comfy-loras').catch(error => console.error('ST+ LoRAs', error));
+            comfy?.initialize(context, settings);
             movingUiResize.initialize(context, settings);
             movingUiDrag.initialize(context, settings);
             movingUiFront.initialize(context, settings);
@@ -102,6 +104,7 @@
                 onMovingUiUnboundedResizeChanged: () => movingUiResize.refresh(),
                 onMovingUiWindowManager: () => movingUiWindowManager.open(),
                 onGalleryChanged: () => gallery.refresh(),
+                onComfyChanged: () => comfy?.refresh(),
             });
 
             let scanScheduled = false;

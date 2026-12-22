@@ -306,6 +306,14 @@ function createSettingsWindow() {
             callbacks?.onGalleryChanged?.();
         },
     ));
+    gallerySection.append(createCheckbox(
+        'stplus-comfy-enabled', 'ComfyUI LoRAs',
+        'Adjust workflow LoRAs and add models in Image Generation.',
+        enabled => {
+            settings.comfyLorasEnabled = enabled;
+            callbacks?.onComfyChanged?.();
+        },
+    ));
     body.append(gallerySection);
 
     const chatSection = createSettingsSection('Chat');
@@ -443,6 +451,8 @@ export function refresh() {
     const movingUiOpenOnTopCheckbox = document.getElementById('stplus-movingui-open-on-top-enabled');
     const movingUiUnboundedResizeCheckbox = document.getElementById('stplus-movingui-unbounded-resize-enabled');
     if (lorebookCheckbox) lorebookCheckbox.checked = settings.lorebookModsEnabled;
+    const comfyCheckbox = document.getElementById('stplus-comfy-enabled');
+    if (comfyCheckbox) comfyCheckbox.checked = settings.comfyLorasEnabled;
     const chatLorebooksCheckbox = document.getElementById('stplus-chat-lorebooks-enabled');
     if (chatLorebooksCheckbox) chatLorebooksCheckbox.checked = settings.chatLorebooksEnabled;
     if (greetingCheckbox) greetingCheckbox.checked = settings.greetingModsEnabled;
