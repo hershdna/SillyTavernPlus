@@ -2168,6 +2168,7 @@ function scheduleChatScrollRestore(anchor, fallbackSourceIndex = null, documentS
     let stableFrames = 0;
     let observer = null;
     let scrollListener = null;
+    let scrollHost = null;
     let resolveCompletion = null;
     const completion = new Promise((resolve) => {
         resolveCompletion = resolve;
@@ -2183,7 +2184,10 @@ function scheduleChatScrollRestore(anchor, fallbackSourceIndex = null, documentS
         if (frame) window.cancelAnimationFrame(frame);
         observer?.disconnect();
         if (scrollListener) {
-            document.querySelector('#chat')?.removeEventListener('scroll', scrollListener);
+            scrollHost.removeEventListener('scroll', scrollListener);
+            scrollHost.removeEventListener('wheel', finish);
+            scrollHost.removeEventListener('touchmove', finish);
+            scrollHost.removeEventListener('pointerdown', finish);
         }
         retryTimer = null;
         maxTimer = null;
@@ -2192,6 +2196,7 @@ function scheduleChatScrollRestore(anchor, fallbackSourceIndex = null, documentS
         scrollListener = null;
     };
     const finish = () => {
+        if (!resolveCompletion) return;
         cleanup();
         try {
             onComplete?.();
@@ -2244,10 +2249,14 @@ function scheduleChatScrollRestore(anchor, fallbackSourceIndex = null, documentS
             observer = new MutationObserver(restoreAfterMutation);
             observer.observe(chatElement, { childList: true, subtree: true, characterData: true });
             scrollListener = restoreAfterMutation;
+            scrollHost = chatElement;
+            for (const event of ['wheel', 'touchmove', 'pointerdown']) {
+                chatElement.addEventListener(event, finish, { passive: true });
+            }
             chatElement.addEventListener('scroll', scrollListener, { passive: true });
             // The ceiling is only a safety net for a missing target/lifecycle
             // signal. Normal restoration is immediate and event-driven.
-            maxTimer = window.setTimeout(restore, 2000);
+            maxTimer = window.setTimeout(finish, 2000);
             restore();
             return;
         }

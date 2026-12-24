@@ -1315,7 +1315,12 @@ function scheduleNativeEditActionRelocation() {
     nativeEditRelocationScheduled = true;
     const run = () => {
         nativeEditRelocationScheduled = false;
-        document.querySelectorAll('.mes').forEach(relocateNativeEditActions);
+        const messages = new Set();
+        for (const control of document.querySelectorAll('#chat .edit_textarea, #chat .' + NATIVE_ACTIONS_CLASS)) {
+            const message = control.closest('.mes');
+            if (message) messages.add(message);
+        }
+        messages.forEach(relocateNativeEditActions);
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
     else window.setTimeout(run, 0);
@@ -1323,7 +1328,20 @@ function scheduleNativeEditActionRelocation() {
 
 function installNativeEditActionObserver() {
     if (nativeEditObserver || typeof MutationObserver !== 'function') return;
-    nativeEditObserver = new MutationObserver(() => scheduleNativeEditActionRelocation());
+    nativeEditObserver = new MutationObserver(records => {
+        if (nativeEditRelocationScheduled) return;
+        for (const record of records) {
+            if (!record.target.closest?.('#chat')) continue;
+            for (const nodes of [record.addedNodes, record.removedNodes]) {
+                for (const node of nodes) {
+                    if (node.matches?.('.edit_textarea') || node.querySelector?.('.edit_textarea')) {
+                        scheduleNativeEditActionRelocation();
+                        return;
+                    }
+                }
+            }
+        }
+    });
     nativeEditObserver.observe(document.body, { childList: true, subtree: true });
 }
 

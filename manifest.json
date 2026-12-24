@@ -1,11 +1,11 @@
 {
   "display_name": "SillyTavernPlus",
-  "version": "0.5.295",
+  "version": "0.5.296",
   "author": "hershdna",
   "homePage": "https://github.com/hershdna/SillyTavernPlus",
   "loading_order": 9998,
-        "js": "index.js?v=0.5.295",
-  "css": "style.css?v=0.5.295",
+        "js": "index.js?v=0.5.296",
+  "css": "style.css?v=0.5.296",
   "auto_update": true,
   "generate_interceptor": "stplusChatHistoryGenerateInterceptor"
 }
