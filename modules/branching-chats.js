@@ -581,7 +581,13 @@ function startChatDomWatcher() {
             const target = mutation.target instanceof Element
                 ? mutation.target
                 : mutation.target?.parentElement;
-            if (target?.closest?.('#chat')) return true;
+            // Rendering swipe controls must not schedule another graph sync.
+            const controls = '.stplus-branch-swipe-controls';
+            if (target?.closest?.(controls)) return false;
+            if (target?.closest?.('#chat')) {
+                if (mutation.type !== 'childList') return true;
+                return [...mutation.addedNodes, ...mutation.removedNodes].some(node => !node.matches?.(controls));
+            }
             return Array.from(mutation.addedNodes ?? []).some((node) =>
                 node instanceof Element && (node.id === 'chat' || node.closest?.('#chat')));
         });
@@ -2752,7 +2758,8 @@ function refreshMessageSwipeControls() {
             left.title = siblings.length > 1 ? 'Previous swipe at this depth' : 'No previous swipe at this depth';
             left.setAttribute('aria-label', left.title);
         }
-        if (counter) counter.textContent = `${index + 1}/${Math.max(1, siblings.length)}`;
+        const count = `${index + 1}/${Math.max(1, siblings.length)}`;
+        if (counter && counter.textContent !== count) counter.textContent = count;
         if (right instanceof HTMLButtonElement) {
             right.dataset.nodeId = node.id;
             right.disabled = !canGoRight;
@@ -3097,7 +3104,7 @@ function createNodeButton(node, position, query, metrics) {
 }
 
 function render({ centerActiveNode = false, zoomAnchor = null, zoomFocus = null } = {}) {
-    if (!panel || !graph) return;
+    if (!panel?.classList.contains('stplus-branching-window-open') || !graph) return;
     const nodeLayer = panel.querySelector('.stplus-branching-node-layer');
     const edgeLayer = panel.querySelector('.stplus-branching-edge-layer');
     const treeCanvas = panel.querySelector('.stplus-branching-tree-canvas');

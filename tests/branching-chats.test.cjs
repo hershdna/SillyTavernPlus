@@ -4,6 +4,28 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
+test('swipe rendering cannot retrigger chat reconciliation, including mixed edits', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8');
+    let notify, calls = 0;
+    class Element {
+        constructor(control) { this.control = control; }
+        closest(selector) { return selector === '#chat' || this.control; }
+        matches() { return this.control; }
+    }
+    const sandbox = {
+        Element, document: {body:{}}, window: {clearTimeout(){}, setTimeout(){ calls++; }},
+        chatDomWatcher:null, chatDomSyncTimer:null, armChatStateWatcher(){},
+        MutationObserver:class { constructor(cb){ notify = cb; } observe(){} },
+    };
+    vm.runInNewContext(source.slice(source.indexOf('function startChatDomWatcher()'), source.indexOf('function startChatStateWatcher()')) + 'startChatDomWatcher()', sandbox);
+    const message = new Element(false), control = new Element(true);
+    const change = {type:'childList',target:message,addedNodes:[control],removedNodes:[]};
+    notify([change, {...change, target:control, addedNodes:[{}]}]);
+    assert.equal(calls,0);
+    notify([{...change,removedNodes:[message]}]);
+    assert.equal(calls,1);
+});
+
 function loadApi() {
     class FakeElement {}
     const sandbox = vm.createContext({
