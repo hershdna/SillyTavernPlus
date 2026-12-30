@@ -1,5 +1,6 @@
 import { FAVORITES_CHANGED_EVENT, stplusGalleryConsumeResumeRequest, stplusGalleryFavoriteGalleryKey, stplusGalleryFavoriteIdentity, stplusGalleryGetFavoriteSet, stplusGalleryGetResumeSession, stplusGallerySaveResumeSession, stplusGallerySettings, stplusGallerySaveSettings, stplusGalleryToggleFavorite, isGalleryEnabled } from './settings.js';
 import { isVideoSource, MEDIA_DISPLAYED_EVENT, transitionTo } from './transitions.js';
+import { onClose, subscribeList } from './runtime.js';
 import { getCachedExternalGalleryPaths, omitFailedExternalMedia } from './gallery-controls.js';
 import { applySavedMovingUiState, saveMovingUiPosition } from '../movingui-drag.js';
 
@@ -42,6 +43,7 @@ export function wireViewer(root) {
   wireResumeCheckpointing(root);
 
   const revealViewer = () => {
+    if (!root.isConnected) return;
     root.dataset.stplusGalleryWired = '1';
     root.dataset.stplusGalleryResuming = '0';
     queueResumeCheckpoint(root);
@@ -604,7 +606,7 @@ function saveResumeCheckpoint(root) {
   root._stplusGalleryResumeSaveTimer = null;
   if (root.dataset.stplusGalleryResuming === '1') return;
   const media = currentMedia(root);
-  const list = [...currentGalleryList(root)];
+  const list = currentGalleryList(root);
   if (!media?.src || !list.length) return;
   const index = indexInList(list, media.src);
   const randomized = root.dataset.stplusGalleryRandomized === '1';
@@ -640,6 +642,19 @@ function wireResumeCheckpointing(root) {
     window.removeEventListener('beforeunload', beforeUnload);
   }, true);
   window.addEventListener('beforeunload', beforeUnload);
+  onClose(root, () => {
+    window.removeEventListener('beforeunload', beforeUnload);
+    clearTimeout(root._stplusGalleryResumeSaveTimer);
+    clearTimeout(root._stplusGalleryAutoHideTimer);
+    clearSlideshowTimer(root);
+    detachVideoTracking(root);
+    releasePreload(root);
+    if (!root.isConnected) for (const video of root.querySelectorAll('video')) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+  });
 }
 
 function wireZoomAndPan(root) {
@@ -653,6 +668,11 @@ function wireZoomAndPan(root) {
   const resizeObserver = typeof ResizeObserver === 'function'
     ? new ResizeObserver(() => applyTransform())
     : null;
+  onClose(root, () => {
+    resizeObserver?.disconnect();
+    window.removeEventListener('mousemove', onMouseMovePan);
+    window.removeEventListener('mouseup', onMouseUpPan);
+  });
 
   function observeZoomLayer(wrap) {
     if (!(wrap instanceof HTMLElement) || observedWraps.has(wrap)) return;
@@ -855,6 +875,7 @@ function wireKeyboardNav(root) {
   }
   // Capture before SillyTavern and browser-history handlers can consume Ctrl+Arrow.
   window.addEventListener('keydown', handler, true);
+  onClose(root, () => window.removeEventListener('keydown', handler, true));
 }
 
 function wireWindowDrag(root) {
@@ -876,8 +897,9 @@ function wireWindowDrag(root) {
     document.removeEventListener('pointerup', stop, true);
     document.removeEventListener('pointercancel', stop, true);
     root.classList.remove('stplus-gallery-window-dragging');
-    saveMovingUiPosition(root);
+    if (root.isConnected) saveMovingUiPosition(root);
   };
+  onClose(root, stop);
 
   const move = (event) => {
     if (pointerId === null || event.pointerId !== pointerId) return;
@@ -932,13 +954,7 @@ function wireFullscreenStateSync(root) {
     root.classList.toggle('stplus-gallery-fullscreen', isFS);
   }
   document.addEventListener('fullscreenchange', onFSChange);
-  const obs = new MutationObserver(() => {
-    if (!document.body.contains(root)) {
-      document.removeEventListener('fullscreenchange', onFSChange);
-      obs.disconnect();
-    }
-  });
-  obs.observe(document.body, { childList: true, subtree: true });
+  onClose(root, () => document.removeEventListener('fullscreenchange', onFSChange));
 }
 
 function startSlideshow(root) {
@@ -1176,7 +1192,7 @@ function showGalleryIndex(root, requestedIndex, preloadDirection = 1) {
   root._stplusGalleryActiveMedia = nextMedia;
   scheduleCurrentMedia(root, true);
   const preloadIndex = (index + preloadDirection + list.length) % list.length;
-  preload(list[preloadIndex]);
+  preload(root, list[preloadIndex]);
 }
 
 function updateProgressControl(root) {
@@ -1351,6 +1367,7 @@ function initializeGalleryList(root) {
     if (root.dataset.stplusGalleryPresentationMode === 'favorites') applyPresentationMode(root, true);
   };
   document.addEventListener(FAVORITES_CHANGED_EVENT, onFavoritesChanged);
+  onClose(root, () => document.removeEventListener(FAVORITES_CHANGED_EVENT, onFavoritesChanged));
 
   const media = currentMedia(root);
   root._stplusGalleryActiveMedia = media;
@@ -1367,30 +1384,14 @@ function initializeGalleryList(root) {
     root._stplusGalleryGalleryBaseUrl = '';
   }
 
-  scheduleGalleryListSync(root);
+  subscribeList(root, root._stplusGalleryGalleryFolder, fetchGalleryList, refreshGalleryList);
   applyPresentationMode(root, true);
   updateProgressControl(root);
   updateFavoriteButton(root);
 }
 
-function scheduleGalleryListSync(root) {
-  async function sync() {
-    root._stplusGalleryListTimer = null;
-    if (!document.body.contains(root)) return;
-
-    await refreshGalleryList(root);
-
-    if (document.body.contains(root)) {
-      root._stplusGalleryListTimer = setTimeout(sync, 2000);
-    }
-  }
-
-  root._stplusGalleryListTimer = setTimeout(sync, 2000);
-}
-
-async function refreshGalleryList(root) {
-  const updated = await fetchGalleryList(root);
-  if (updated === null) return;
+function refreshGalleryList(root, updated) {
+  if (sameGalleryList(root._stplusGallerySourceGalleryList, updated)) return false;
 
   root._stplusGallerySourceGalleryList = [...updated];
   const filtered = filterPresentationList(root, updated);
@@ -1404,6 +1405,7 @@ async function refreshGalleryList(root) {
   }
   updateProgressControl(root);
   updateFavoriteButton(root);
+  return true;
 }
 
 function mergeRandomizedGalleryList(root, current, updated) {
@@ -1436,6 +1438,7 @@ async function fetchGalleryList(root) {
       }[sortValue] ?? ['date', 'asc'];
 
       const response = await fetch('/api/images/list', {
+        stplusListSync: true,
         method: 'POST',
         headers: context?.getRequestHeaders?.() ?? { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1579,16 +1582,27 @@ function indexInList(list, src) {
   return list.findIndex(u => galleryMediaIdentity(u) === target);
 }
 
-function preload(src) {
+function releasePreload(root) {
+  const media = root._stplusGalleryPreload;
+  if (!media) return;
+  media.removeAttribute('src');
+  if (media instanceof HTMLVideoElement) media.load();
+  root._stplusGalleryPreload = null;
+}
+
+function preload(root, src) {
+  releasePreload(root);
   if (!src) return;
   if (isVideoSource(src)) {
     const video = document.createElement('video');
+    root._stplusGalleryPreload = video;
     video.preload = 'metadata';
     video.muted = true;
     video.src = src;
     return;
   }
   const i = new Image();
+  root._stplusGalleryPreload = i;
   i.decoding = 'async';
   i.loading = 'eager';
   i.src = src;

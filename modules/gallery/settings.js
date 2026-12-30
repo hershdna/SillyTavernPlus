@@ -5,6 +5,10 @@ export const FAVORITES_CHANGED_EVENT = 'stplus-gallery:favorites-changed';
 export const RESUME_SESSION_CHANGED_EVENT = 'stplus-gallery:resume-session-changed';
 const RESUME_STORAGE_KEY = 'SillyTavernPlus.gallery.resumeSessions.v1';
 let resumeSessionMemory = {};
+// Playback replaces the list when order changes. A weak key doesn't retain
+// lists after their viewers close, and the token distinguishes sibling viewers.
+const orderTokens = new WeakMap();
+const orderKey = key => RESUME_STORAGE_KEY + '.order.' + key;
 let pendingResumeRequest = null;
 
 const DEFAULTS = {
@@ -171,14 +175,49 @@ function writeResumeSessions(sessions) {
 }
 
 export function stplusGalleryGetResumeSession(folder = '') {
-  const session = readResumeSessions()[stplusGalleryFavoriteGalleryKey(folder)];
-  return session && typeof session === 'object' ? session : null;
+  const key = stplusGalleryFavoriteGalleryKey(folder);
+  const session = readResumeSessions()[key];
+  if (!session || typeof session !== 'object') return null;
+  if (!session.orderToken) return session;
+  // Toolbar and geometry reads need only the small checkpoint.
+  let order;
+  return {
+    ...session,
+    get order() {
+      if (!order) {
+        order = [];
+        try {
+          const saved = JSON.parse(localStorage.getItem(orderKey(key)));
+          if (saved?.token === session.orderToken && Array.isArray(saved.order)) order = saved.order;
+        } catch { /* Position and source remain usable without an order. */ }
+      }
+      return order;
+    },
+  };
 }
 
 export function stplusGallerySaveResumeSession(folder, session) {
   const galleryKey = stplusGalleryFavoriteGalleryKey(folder);
-  const sessions = { ...readResumeSessions(), [galleryKey]: session };
-  writeResumeSessions(sessions);
+  const sessions = readResumeSessions();
+  const { order, ...checkpoint } = session;
+  const previous = sessions[galleryKey]?.orderToken;
+  if (session.randomized && order?.length) {
+    let token = orderTokens.get(order);
+    if (!token) {
+      token = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+      orderTokens.set(order, token);
+    }
+    try {
+      if (previous !== token) localStorage.setItem(orderKey(galleryKey), JSON.stringify({ token, order }));
+      checkpoint.orderToken = token;
+    } catch {
+      // Keep a working checkpoint even when browser storage is nearly full.
+      console.warn('[ST+ Gallery] Unable to store shuffle order.');
+    }
+  } else if (previous) {
+    try { localStorage.removeItem(orderKey(galleryKey)); } catch { /* storage unavailable */ }
+  }
+  writeResumeSessions({ ...sessions, [galleryKey]: checkpoint });
   document.dispatchEvent(new CustomEvent(RESUME_SESSION_CHANGED_EVENT, {
     detail: { galleryKey, session },
   }));
@@ -188,6 +227,7 @@ export function stplusGalleryClearResumeSession(folder = '') {
   const galleryKey = stplusGalleryFavoriteGalleryKey(folder);
   const sessions = { ...readResumeSessions() };
   delete sessions[galleryKey];
+  try { localStorage.removeItem(orderKey(galleryKey)); } catch { /* storage unavailable */ }
   writeResumeSessions(sessions);
   document.dispatchEvent(new CustomEvent(RESUME_SESSION_CHANGED_EVENT, {
     detail: { galleryKey, session: null },

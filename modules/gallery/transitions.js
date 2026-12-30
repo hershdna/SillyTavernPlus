@@ -66,8 +66,7 @@ function settleCurrentMedia(root, fallbackMedia) {
   if (wrap?.classList?.contains('stplus-gallery-layer-wrap')) {
     wrap.querySelectorAll('.stplus-gallery-layer').forEach((layer) => {
       if (layer === active) return;
-      if (layer instanceof HTMLVideoElement) layer.pause();
-      layer.remove();
+      releaseLayer(layer);
     });
     active.classList.remove('next');
     active.classList.add('base');
@@ -76,6 +75,17 @@ function settleCurrentMedia(root, fallbackMedia) {
   }
   root._stplusGalleryDisplayedMedia = active;
   return active;
+}
+
+function releaseLayer(layer) {
+  layer.remove();
+  if (layer instanceof HTMLVideoElement) {
+    layer.pause();
+    layer.removeAttribute('src');
+    layer.load();
+  } else if (layer instanceof HTMLImageElement) {
+    layer.removeAttribute('src');
+  }
 }
 
 function beginTransition(root, fallbackMedia) {
@@ -109,8 +119,7 @@ function waitForMediaReady(media) {
 
 function discardStaleMedia(root, next) {
   if (root._stplusGalleryActiveMedia === next || root._stplusGalleryDisplayedMedia === next) return;
-  if (next instanceof HTMLVideoElement) next.pause();
-  next.remove();
+  releaseLayer(next);
 }
 
 function revealWhenReady(root, id, next, reveal) {
@@ -148,8 +157,7 @@ function transitionCut(root, fallbackMedia, nextSrc) {
   root._stplusGalleryActiveMedia = next;
   revealWhenReady(root, id, next, () => {
     root._stplusGalleryDisplayedMedia = next;
-    if (baseMedia instanceof HTMLVideoElement) baseMedia.pause();
-    baseMedia.remove();
+    releaseLayer(baseMedia);
     next.classList.remove('next');
     next.classList.add('base');
     next.style.opacity = '';
@@ -179,8 +187,7 @@ function transitionFade(root, fallbackMedia, nextSrc) {
         discardStaleMedia(root, next);
         return;
       }
-      if (baseMedia instanceof HTMLVideoElement) baseMedia.pause();
-      baseMedia.remove();
+      releaseLayer(baseMedia);
       next.classList.remove('next');
       next.classList.add('base');
       next.style.opacity = '';

@@ -1,5 +1,7 @@
 import { FAVORITES_CHANGED_EVENT, stplusGalleryClearGroupGalleryFolder, stplusGalleryClearResumeSession, stplusGalleryFavoriteGalleryKey, stplusGalleryFavoriteIdentity, stplusGalleryGetFavoriteSet, stplusGalleryGetGroupGalleryFolder, stplusGalleryGetResumeSession, stplusGalleryQueueResumeRequest, stplusGallerySettings, stplusGallerySaveSettings, stplusGallerySetGroupGalleryFolder, stplusGalleryToggleFavorite, RESUME_SESSION_CHANGED_EVENT, isGalleryEnabled } from './settings.js';
 
+import { onClose, refreshFolder, watchFolder } from './runtime.js';
+
 const CUSTOM_SORT = 'custom';
 const ARCHIVE_ENDPOINT = '/api/plugins/stplus-gallery/archive';
 const OPEN_FOLDER_ENDPOINT = '/api/plugins/stplus-gallery/open-folder';
@@ -32,12 +34,41 @@ const VIDEO_THUMBNAIL = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent
 let archiveModeActive = false;
 let fetchHookInstalled = false;
 let externalItemSequence = 0;
-const externalEntriesByName = new Map();
-const externalMediaCache = new Map();
+class RecentCache extends Map {
+  constructor(limit, protectOpen = false) {
+    super();
+    this.limit = limit;
+    this.protectOpen = protectOpen;
+  }
+  get(key) {
+    const value = super.get(key);
+    if (value !== undefined) {
+      this.delete(key);
+      super.set(key, value);
+    }
+    return value;
+  }
+  set(key, value) {
+    this.delete(key);
+    super.set(key, value);
+    if (this.size > this.limit) {
+      const pinned = this.protectOpen && new Set([...document.querySelectorAll('#gallery, .galleryImageDraggable')]
+        .map(root => root._stplusGalleryGalleryFolder));
+      for (const oldest of this.keys()) {
+        if (pinned && pinned.has(oldest)) continue;
+        this.delete(oldest);
+        if (this.size <= this.limit) break;
+      }
+    }
+    return this;
+  }
+}
+const externalEntriesByName = new RecentCache(8192);
+const externalMediaCache = new RecentCache(6, true);
 const externalMediaLoads = new Map();
-const externalMediaStatus = new Map();
+const externalMediaStatus = new RecentCache(32, true);
 const externalGallerySyncTimers = new Map();
-const externalValidationCache = new Map();
+const externalValidationCache = new RecentCache(1024);
 const automaticSourceLoads = new Map();
 
 export function installCustomOrderFetchHook() {
@@ -79,6 +110,7 @@ export function installCustomOrderFetchHook() {
         ?? (typeof effectiveInit?.body === 'string' ? JSON.parse(effectiveInit.body) : null);
       const folder = typeof body?.folder === 'string' ? body.folder : '';
       if (!folder) return response;
+      if (!init?.stplusListSync) refreshFolder(folder);
 
       const files = await response.clone().json();
       if (!Array.isArray(files)) return response;
@@ -283,8 +315,6 @@ function installGalleryFolderChangeHandling(root) {
       root._stplusGalleryGalleryList = [];
       root.dataset.stplusGalleryRandomized = '0';
 
-      clearTimeout(root._stplusGalleryListTimer);
-      root._stplusGalleryListTimer = null;
       document.querySelectorAll('.galleryImageDraggable').forEach((viewer) => {
         if (viewer._stplusGalleryGalleryRoot !== root) return;
         viewer.querySelector('.dragClose')?.click();
@@ -358,17 +388,13 @@ function installGalleryFolderChangeHandling(root) {
     if (groupId) commitGroupFolder(event);
     else schedule();
   }, true);
-  const folderPollTimer = setInterval(() => {
+  watchFolder(root, () => {
     if (getGalleryFolder(root) !== previousFolder) schedule();
-  }, 250);
-
-  const lifecycleObserver = new MutationObserver(() => {
-    if (document.body.contains(root)) return;
-    clearTimeout(root._stplusGalleryFolderChangeTimer);
-    clearInterval(folderPollTimer);
-    lifecycleObserver.disconnect();
   });
-  lifecycleObserver.observe(document.body, { childList: true, subtree: true });
+
+  onClose(root, () => {
+    clearTimeout(root._stplusGalleryFolderChangeTimer);
+  });
 }
 
 function getThumbnailFavoriteSource(root, thumbnail) {
@@ -524,13 +550,10 @@ function installGalleryFavorites(root, gallery) {
   galleryObserver.observe(gallery, { childList: true, subtree: true });
   refresh();
 
-  const lifecycleObserver = new MutationObserver(() => {
-    if (document.body.contains(root)) return;
+  onClose(root, () => {
     galleryObserver.disconnect();
     document.removeEventListener(FAVORITES_CHANGED_EVENT, onFavoritesChanged);
-    lifecycleObserver.disconnect();
   });
-  lifecycleObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 function disableGalleryPageSwipe(root, gallery, attempt = 0) {
@@ -603,6 +626,7 @@ function installPaginationScrubbing(root, gallery) {
       setTimeout(() => { suppressNextClick = false; }, 0);
     }
   };
+  onClose(root, stopScrubbing);
 
   const onPointerMove = (event) => {
     if (event.pointerId !== pointerId) return;
@@ -814,12 +838,9 @@ function installResumeSlideshowControl(root, gallery) {
   else topBar.appendChild(wrap);
   update();
 
-  const lifecycleObserver = new MutationObserver(() => {
-    if (document.body.contains(root)) return;
+  onClose(root, () => {
     document.removeEventListener(RESUME_SESSION_CHANGED_EVENT, onResumeChanged);
-    lifecycleObserver.disconnect();
   });
-  lifecycleObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 function installGalleryStorageControl(root) {
@@ -1209,6 +1230,7 @@ function installExternalSourcesControl(root) {
     try {
       saveExternalSourceEntries(folder, entries);
       externalMediaCache.delete(folder);
+      refreshFolder(folder);
       closeWindow();
       if (sources.length) {
         notify('info', 'External sources saved. Media is loading in the background.');
@@ -1231,15 +1253,12 @@ function installExternalSourcesControl(root) {
   if (openFolderButton) openFolderButton.insertAdjacentElement('afterend', button);
   else topBar.appendChild(button);
 
-  const lifecycleObserver = new MutationObserver(() => {
-    if (document.body.contains(root)) return;
+  onClose(root, () => {
     closeWindow();
     dialog.remove();
     window.removeEventListener(EXTERNAL_STATUS_EVENT, onExternalMediaStatus);
     window.removeEventListener(AUTOMATIC_SOURCES_EVENT, onAutomaticSourcesChanged);
-    lifecycleObserver.disconnect();
   });
-  lifecycleObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 function installFileTypeFilterControl(root, sortSelect) {
@@ -1399,13 +1418,10 @@ function installFileTypeFilterControl(root, sortSelect) {
   if (externalSources) externalSources.insertAdjacentElement('afterend', button);
   else topBar.appendChild(button);
 
-  const lifecycleObserver = new MutationObserver(() => {
-    if (document.body.contains(root)) return;
+  onClose(root, () => {
     closeWindow();
     dialog.remove();
-    lifecycleObserver.disconnect();
   });
-  lifecycleObserver.observe(document.body, { childList: true, subtree: true });
 }
 
 function getEnabledFileTypes(folder) {
@@ -1423,6 +1439,7 @@ function saveEnabledFileTypes(folder, enabled) {
   if (!folder) return;
   const fileTypeFilters = { ...(stplusGallerySettings().fileTypeFilters || {}), [folder]: [...enabled] };
   stplusGallerySaveSettings({ fileTypeFilters });
+  refreshFolder(folder);
 }
 
 function areAllFileTypesEnabled(folder) {
@@ -1755,6 +1772,7 @@ async function validateExternalMediaProgressively(folder, signature, rawItems, s
   };
   externalMediaCache.set(folder, cached);
   const visibleItems = getVisibleExternalItems(folder, items);
+  refreshFolder(folder);
   queueOpenGalleryExternalSync(folder, visibleItems);
   publishExternalMediaStatus(folder, {
     loading: false,
@@ -1968,6 +1986,7 @@ function markExternalMediaFailed(folder, galleryPath) {
     }],
   };
   externalMediaCache.set(folder, next);
+  refreshFolder(folder);
   queueOpenGalleryExternalSync(folder, getVisibleExternalItems(folder, items));
   publishExternalMediaStatus(folder, {
     loading: !next.complete,
@@ -2086,6 +2105,7 @@ function installArchiveControl(root, gallery, sortSelect) {
       }
 
       removeFromStoredOrder(folder, filename);
+      refreshFolder(folder);
       notify('success', `Moved "${filename}" to the deprecated folder.`);
       refreshGallery(sortSelect);
     } catch (error) {
@@ -2121,6 +2141,10 @@ function installReordering(root, gallery, sortSelect) {
     decorate(getAddedGalleryThumbnails(records, gallery));
   });
   observer.observe(gallery, { childList: true, subtree: true });
+  onClose(root, () => {
+    observer.disconnect();
+    clearPendingPageSwitch();
+  });
   decorate(gallery.querySelectorAll('.nGY2GThumbnail'));
 
   gallery.addEventListener('dragstart', (event) => {
@@ -2286,6 +2310,7 @@ function saveStoredOrder(folder, order) {
   if (!folder) return;
   const customOrders = { ...(stplusGallerySettings().customOrders || {}), [folder]: [...order] };
   stplusGallerySaveSettings({ customOrders });
+  refreshFolder(folder);
 }
 
 function saveVisibleStoredOrder(folder, visibleOrder) {

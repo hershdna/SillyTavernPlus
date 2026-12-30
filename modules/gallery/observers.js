@@ -1,4 +1,5 @@
 import { wireViewer } from './ui-controls.js';
+import { releaseWindows } from './runtime.js';
 import { installCustomOrderFetchHook, wireGallery } from './gallery-controls.js';
 import { isGalleryEnabled } from './settings.js';
 import { getContext } from '/scripts/st-context.js';
@@ -252,6 +253,7 @@ function scheduleQueuedDomWork() {
 }
 
 function handleDomMutations(mutations) {
+  if (mutations.some(record => record.removedNodes.length)) releaseWindows();
   if (!isGalleryEnabled()) return;
   for (const mutation of mutations) {
     for (const node of mutation.addedNodes) {
@@ -272,6 +274,7 @@ function startObserver() {
 }
 
 export function disposeObservers() {
+  releaseWindows(true);
   observerScope?.dispose();
   observerScope = null;
   queuedGalleryRoots.clear();
