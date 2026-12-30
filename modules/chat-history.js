@@ -1105,6 +1105,7 @@ function bindEvents() {
     ['CONNECTION_PROFILE_CREATED', 'CONNECTION_PROFILE_DELETED', 'CONNECTION_PROFILE_UPDATED'].map((name) => types[name]).filter(Boolean)
         .forEach((eventName) => source.on(eventName, () => void refreshHistoryProfileOptions()));
     if (types.MESSAGE_SWIPED) source.on(types.MESSAGE_SWIPED, scheduleSwipeRefresh);
+    window.addEventListener('stplus:branch-rendered', scheduleSwipeRefresh);
     listenersBound = true;
 }
 

@@ -1594,6 +1594,7 @@ function bindLifecycleEvents() {
     // Leave edit mode before that replacement so activeEdit never points at
     // a detached message element.
     window.addEventListener('stplus-chat-navigation', cancelEdit);
+    window.addEventListener('stplus:branch-rendered', refresh);
     const eventSource = context?.eventSource;
     const eventTypes = context?.eventTypes;
     if (eventSource && eventTypes && typeof eventSource.on === 'function') {

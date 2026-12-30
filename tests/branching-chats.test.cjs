@@ -26,7 +26,7 @@ test('swipe rendering cannot retrigger chat reconciliation, including mixed edit
     assert.equal(calls,1);
 });
 
-function loadApi() {
+function loadApi(scope) {
     class FakeElement {}
     const sandbox = vm.createContext({
         console,
@@ -40,9 +40,46 @@ function loadApi() {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
         .replace(/export\s*\{[\s\S]*?\};\s*$/m, '')
         .replace(/^export /gm, '');
+    if (scope === 'nav') {
+        return vm.runInContext(source + '\n({ getChatSignature, matchesChat, sharedPrefix, saveCurrentChat, setContext: c => { context = c; } })', sandbox);
+    }
     vm.runInContext(source + '\nthis.api = { canStartBranchGeneration, pruneDeletedGraphNodes, reconcileDeletedGraph, getChatNodeIds, getBranchSwipeAction, getStoredNativeSwipeAction, getActiveChatNode, refreshLiveSwipeNode, refreshLiveChatNodes, createJumpReplacementMessage, getLongestAvailablePath, isRepresentableVariant, normalizeLiveSwipeState, reconcileLiveActiveSwipeContent, compactGraph, hydrateGraph, getSidecarName, getTreeLayoutMetrics, ensureNode, ensureTurnRecordNodes, mergeGeneratedSiblingIntoSwipe, beginNativeAutoScrollLock, endNativeAutoScrollLock, shouldDeferBranchScrollUnlock, canInteractWithSwipeControls, generateBranchReply, setContext: value => { context = value; }, setGraph: value => { graph = value; }, setNativeGenerationUiSettling: value => { nativeGenerationUiSettling = value; } };', sandbox);
     return sandbox.api;
 }
+
+test('chat snapshot notices inactive edits, swipe deletion and changed selection', () => {
+    const api = loadApi('nav');
+    const chat = [{ mes:'a', swipes:['a','b'], swipe_id:0 }];
+    const snapshot = api.getChatSignature(chat);
+    assert.equal(api.matchesChat(chat,snapshot),true);
+    chat[0].swipes[1] = 'edited';
+    assert.equal(api.matchesChat(chat,snapshot),false);
+    chat[0].swipes.pop();
+    assert.equal(api.matchesChat(chat,snapshot),false);
+    chat[0].swipes.push('b');
+    chat[0].swipe_id = 1;
+    assert.equal(api.matchesChat(chat,snapshot),false);
+});
+
+test('navigation only reuses matching message slots, even with identical swipe text', () => {
+    const api = loadApi('nav');
+    const chat = [{mes:'a'}, {mes:'b',swipes:['b','b'],swipe_id:1}];
+    const path = ['a','b'].map((content,i)=>({id:content,sourceIndex:i,swipeIndex:0,content}));
+    assert.equal(api.sharedPrefix(path,chat,['a','b']),1);
+    chat[0].mes = 'changed';
+    assert.equal(api.sharedPrefix(path,chat,['a','b']),0);
+});
+
+test('queued save skips a replaced chat', async () => {
+    const api = loadApi('nav');
+    let saved = false;
+    const ctx = {chat:[{mes:'a'}], getCurrentChatId:()=> 'test', saveChat:()=>{saved=true;}};
+    api.setContext(ctx);
+    const pending = api.saveCurrentChat(ctx);
+    ctx.chat = [{mes:'other'}];
+    await pending;
+    assert.equal(saved,false);
+});
 
 test('temporary native auto-scroll lock restores and persists the prior preference', () => {
     const api = loadApi();

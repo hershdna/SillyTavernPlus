@@ -300,11 +300,12 @@ function centerActiveNodeView(positions) {
 function scheduleActiveNodeCenter() {
     centerActiveNodePending = true;
     if (centerActiveNodeFrame) return;
+    let retries = 3;
     const attempt = () => {
         centerActiveNodeFrame = 0;
         if (!panel?.classList.contains('stplus-branching-window-open') || !graph) return;
         render({ centerActiveNode: true });
-        if (centerActiveNodePending) {
+        if (centerActiveNodePending && retries-- > 0) {
             centerActiveNodeFrame = window.requestAnimationFrame(attempt);
         }
     };
@@ -568,13 +569,13 @@ function startChatDomWatcher() {
         // Chat switching and chat rendering both mutate #chat. Rebuild after
         // the DOM has settled so this path also works when a ST lifecycle
         // event is not delivered to an extension listener.
-        syncGraph(true);
+        syncGraph(settledNewChat);
         if (keepWindowOpen) {
             panel?.classList.add('stplus-branching-window-open');
             scheduleActiveNodeCenter();
         }
         reopenAfterChatLoad = false;
-        render();
+        if (keepWindowOpen && settledNewChat) render();
     };
     chatDomWatcher = new MutationObserver((mutations) => {
         const relevant = mutations.some((mutation) => {
@@ -610,9 +611,8 @@ function startChatStateWatcher() {
         if (isGenerationInProgress()) return;
         const currentChatKey = getChatKey();
         const currentChatIdentity = getChatIdentity();
-        const currentChatSignature = currentChatIdentity ? getChatSignature(getChat()) : '';
-        const currentChatState = JSON.stringify([currentChatKey, currentChatIdentity, currentChatSignature]);
-        if (currentChatState === observedChatState) return;
+        const currentChatState = JSON.stringify([currentChatKey, currentChatIdentity]);
+        if (currentChatState === observedChatState && (!currentChatIdentity || matchesChat(getChat(), lastChatSignature))) return;
         observedChatState = currentChatState;
         if (!currentChatIdentity) {
             window.clearTimeout(syncTimer);
@@ -660,7 +660,7 @@ function startChatStateWatcher() {
         }
         // The chat can be replaced without a load event while retaining the
         // same identity. Force a viewport rebuild for that settled state.
-        syncGraph(true);
+        if (!matchesChat(getChat(), lastChatSignature)) syncGraph(true);
     };
     chatStateWatcher = window.setInterval(() => { void check(); }, CHAT_STATE_POLL_INTERVAL);
 }
@@ -1186,8 +1186,8 @@ function compactGraph(targetGraph, { includeRecords = true } = {}) {
     ensureSidecarDescriptor(compact);
     Object.values(targetGraph?.nodes ?? {}).forEach((sourceNode) => {
         const messageRef = getNodeMessageRef(sourceNode);
-        const node = clone(sourceNode) ?? {};
-        delete node.message;
+        const { message, ...metadata } = sourceNode;
+        const node = clone(metadata);
         node.messageRef = messageRef;
         compact.nodes[node.id] = node;
     });
@@ -1238,8 +1238,8 @@ function writeStoredGraph() {
     graph.chatId = getChatKey();
     graph.chatIntegrity = getChatIntegrity();
     ensureSidecarDescriptor(graph);
-    const payload = compactGraph(graph, { includeRecords: false });
     const recoveryPayload = compactGraph(graph, { includeRecords: true });
+    const { turnRecords, ...payload } = recoveryPayload;
     // Keep a browser-local recovery mirror keyed by chat ID + integrity before
     // the asynchronous server save begins. This never crosses chats.
     try {
@@ -1349,6 +1349,7 @@ async function hydrateGraphForCurrentChat(chatKey = getChatKey(), chatIdentity =
 }
 
 async function saveCurrentChat(liveContext = getLiveContext()) {
+    const identity = getChatIdentity();
     const enqueue = (operation) => {
         const previous = globalThis.stplusChatSaveQueue instanceof Promise
             ? globalThis.stplusChatSaveQueue
@@ -1358,6 +1359,7 @@ async function saveCurrentChat(liveContext = getLiveContext()) {
         return next;
     };
     return enqueue(async () => {
+        if (identity !== getChatIdentity()) return;
         // Current SillyTavern exposes saveChat; older builds may only expose
         // saveMetadata. Both persist the complete chat, so choose one API only.
         if (typeof liveContext?.saveChat === 'function') return liveContext.saveChat();
@@ -1390,6 +1392,7 @@ function schedulePersist() {
             } catch (error) {
                 console.warn('[SillyTavernPlus] Chat tree sidecar save failed; using compact chat metadata fallback.', error);
             }
+            if (revision !== persistRevision || getChatKey() !== chatKeyAtSchedule || !graph) return;
             writeStoredGraph();
             const liveContext = getLiveContext();
             // SillyTavern's metadata save is a full chat save. One serialized
@@ -1864,14 +1867,28 @@ function ensureNode(parentId, message, sourceIndex, swipeIndex, content, variant
     return node;
 }
 
+// Snapshot the mutable arrays, retaining immutable text by reference. The
+// fallback poll can compare unchanged chats without serializing every swipe.
 function getChatSignature(chat) {
-    return JSON.stringify(chat.map((message) => ({
+    return chat.map((message) => ({
         mes: message?.mes,
         swipeId: message?.swipe_id,
-        swipes: message?.swipes,
+        swipes: Array.isArray(message?.swipes) ? message.swipes.slice() : message?.swipes,
         name: message?.name,
         isUser: message?.is_user,
-    })));
+    }));
+}
+
+function matchesChat(chat, snapshot) {
+    if (!Array.isArray(snapshot) || snapshot.length !== chat.length) return false;
+    return chat.every((message, i) => {
+        const old = snapshot[i];
+        if (old.mes !== message?.mes || old.swipeId !== message?.swipe_id ||
+            old.name !== message?.name || old.isUser !== message?.is_user) return false;
+        const swipes = message?.swipes;
+        return swipes === old.swipes || (Array.isArray(swipes) && swipes.length === old.swipes?.length
+            && swipes.every((text, index) => text === old.swipes[index]));
+    });
 }
 
 export function treeMessageCount(targetGraph = graph) {
@@ -1964,14 +1981,12 @@ function syncGraph(force = false) {
         newChatPending = false;
     }
     const chat = getChat();
-    const signature = getChatSignature(chat);
     const shouldReconcileDeletion = deletionSyncPending;
-    if (!force && signature === lastChatSignature && !shouldReconcileDeletion) {
+    if (!force && matchesChat(chat, lastChatSignature) && !shouldReconcileDeletion) {
         refreshMessageSwipeControls();
         return;
     }
     centerActiveNodePending = true;
-    lastChatSignature = signature;
     if (!graph) graph = createGraph(chatKey);
     graph.chatId = chatKey;
     graph.chatIntegrity = getChatIntegrity();
@@ -2006,6 +2021,7 @@ function syncGraph(force = false) {
         }
     });
     graph.activePath = activePath;
+    lastChatSignature = getChatSignature(chat);
     rebuildTurnRecords(graph);
     ensureTurnRecordNodes(graph);
     normalizeGraph(graph);
@@ -2054,18 +2070,22 @@ function getLongestAvailablePath(startNode, targetGraph = graph) {
         || a.createdAt - b.createdAt
         || a.id.localeCompare(b.id)));
 
-    const chooseLongest = (node, path) => {
-        const children = childrenByParent.get(node.id) ?? [];
-        if (children.length === 0) return path;
-        return children.reduce((best, child) => {
-            const candidate = chooseLongest(child, [...path, child]);
-            // Prefer the deepest continuation. Stable child ordering makes
-            // ties deterministic while preserving the earliest stored branch.
-            return candidate.length > best.length ? candidate : best;
-        }, path);
-    };
-
-    return chooseLongest(startNode, ancestry);
+    // Visit each descendant once, retaining the first deepest leaf on ties.
+    const pending = [{ node: startNode, depth: 0 }];
+    let best = pending[0];
+    while (pending.length) {
+        const item = pending.pop();
+        if (item.depth > best.depth) best = item;
+        const children = childrenByParent.get(item.node.id) ?? [];
+        for (let i = children.length - 1; i >= 0; i--) {
+            if (seen.has(children[i].id)) continue;
+            seen.add(children[i].id);
+            pending.push({ node: children[i], depth: item.depth + 1 });
+        }
+    }
+    const tail = [];
+    for (let node = best.node; node !== startNode; node = targetGraph.nodes[node.parentId]) tail.push(node);
+    return ancestry.concat(tail.reverse());
 }
 
 function restoreDocumentScroll(scrollPosition) {
@@ -2386,6 +2406,34 @@ function selectNode(nodeId) {
     updateSelectionPresentation();
 }
 
+function sharedPrefix(path, chat, activePath) {
+    let count = 0;
+    while (count < chat.length && count < path.length && path[count].id === activePath[count]
+        && path[count].sourceIndex === count && path[count].swipeIndex === getActiveSwipeIndex(chat[count])
+        && path[count].content === chat[count].mes) count++;
+    return count;
+}
+
+function redrawSuffix(live, chat, prefix, oldLength) {
+    const host = document.getElementById('chat');
+    if (!prefix || !host || typeof live?.addOneMessage !== 'function'
+        || typeof live.swipe?.refresh !== 'function' || host.querySelector('.edit_textarea,[contenteditable="true"]')) return false;
+    const rows = [...host.querySelectorAll(':scope > .mes[mesid]')];
+    const start = oldLength - rows.length;
+    if (!rows.length || prefix <= start || rows.some((row,i) => Number(row.getAttribute('mesid')) !== start + i)) return false;
+    // Keep native pagination intact if the new endpoint is outside the loaded range.
+    if (start && oldLength !== chat.length) return false;
+    const remove = rows.slice(prefix - start);
+    if (window.jQuery) window.jQuery(remove).remove();
+    else remove.forEach(row => row.remove());
+    for (let i = prefix; i < chat.length; i++) {
+        live.addOneMessage(chat[i], {forceId:i, scroll:false, showSwipes:false});
+    }
+    if (prefix === chat.length) rows[prefix - start - 1].classList.add('last_mes');
+    live.swipe.refresh(true, false);
+    return !!host.querySelector(`:scope > .mes.last_mes[mesid="${chat.length - 1}"]`);
+}
+
 async function jumpToSelected(nodeId = selectedNodeId, {
     openLongestBranch = true,
     scrollToNodeId = null,
@@ -2395,8 +2443,7 @@ async function jumpToSelected(nodeId = selectedNodeId, {
     if (nodeId && graph?.nodes?.[nodeId]) selectedNodeId = nodeId;
     if (jumpInProgress || !getChatKey()) return;
     const selected = getSelectedNode();
-    const selectedPath = getPathToNode(selected?.id);
-    const path = openLongestBranch ? getLongestAvailablePath(selected) : selectedPath;
+    const path = openLongestBranch ? getLongestAvailablePath(selected) : getPathToNode(selected?.id);
     const chat = getChat();
     if (!selected || path.length === 0 || !Array.isArray(chat)) return;
 
@@ -2416,13 +2463,16 @@ async function jumpToSelected(nodeId = selectedNodeId, {
         window.dispatchEvent(new CustomEvent('stplus-chat-navigation', {
             detail: { reason: 'branch-jump', chatKey: chatKeyBeforeReload },
         }));
-        const replacement = path.map((node) => createJumpReplacementMessage(node, chat[node.sourceIndex]));
+        const oldLength = chat.length;
+        const prefix = loadedChatKey === getChatIdentity() && !deletionSyncPending && matchesChat(chat, lastChatSignature)
+            ? sharedPrefix(path, chat, graph.activePath) : 0;
+        const replacement = path.slice(prefix).map((node) => createJumpReplacementMessage(node, chat[node.sourceIndex]));
         // Alternate greetings are native first-message swipes in SillyTavern.
         // Preserve that structure even when jumping to a continuation below
         // the greeting, so subsequent replies remain attached to the swipe.
-        const greetingMessage = createGreetingSwipeMessage(path[0], chat[0]);
+        const greetingMessage = !prefix && createGreetingSwipeMessage(path[0], chat[0]);
         if (greetingMessage) replacement[0] = greetingMessage;
-        chat.splice(0, chat.length, ...replacement);
+        chat.splice(prefix, chat.length - prefix, ...replacement);
         selectedNodeId = selected.id;
         pendingSelectionNodeId = selected.id;
         // Persist the new current endpoint before the reload begins.
@@ -2430,6 +2480,28 @@ async function jumpToSelected(nodeId = selectedNodeId, {
         normalizeGraph(graph);
         lastChatSignature = '';
         const liveContext = getLiveContext();
+        let incremental = false;
+        try {
+            incremental = redrawSuffix(liveContext, chat, prefix, oldLength);
+        } catch (error) {
+            console.warn('[SillyTavernPlus] Falling back to native chat reload', error);
+        }
+        if (incremental) {
+            lastChatSignature = getChatSignature(chat);
+            refreshMessageSwipeControls();
+            if (keepWindowOpen) {
+                updateSelectionPresentation();
+                scheduleActiveNodeCenter();
+            }
+            window.dispatchEvent(new CustomEvent('stplus:branch-rendered'));
+            notifyTreeUpdated();
+            const index = graph.nodes[scrollToNodeId]?.sourceIndex ?? selected.sourceIndex;
+            scrollRestoreCompletion = scheduleChatScrollRestore(scrollAnchor, index, documentScroll, { onComplete: onScrollRestored });
+            writeStoredGraph();
+            await Promise.all([scrollRestoreCompletion, saveCurrentChat(liveContext)]);
+            if (getChatKey() !== chatKeyBeforeReload) return;
+            return true;
+        }
         const willReload = typeof liveContext?.reloadCurrentChat === 'function';
         // Mark the reload before saving so lifecycle handlers retain this
         // graph even if SillyTavern emits an event during the save.
@@ -2480,7 +2552,7 @@ async function jumpToSelected(nodeId = selectedNodeId, {
     } finally {
         jumpInProgress = false;
         if (ownsScrollLock) endNativeAutoScrollLock();
-        if (panel?.classList.contains('stplus-branching-window-open')) render();
+        if (panel?.classList.contains('stplus-branching-window-open')) updateSelectionPresentation();
     }
 }
 function createGreetingSwipeMessage(node, currentFirstMessage = null) {
@@ -2578,15 +2650,25 @@ function getActiveChatNode(messageIndex, message = getChat()[messageIndex]) {
     return activePathNode ?? null;
 }
 
-function getDepthSiblings(node) {
+function siblingKey(node) {
+    return JSON.stringify([node.parentId, node.sourceIndex, node.role]);
+}
+
+function indexSiblings(nodes) {
+    const groups = new Map();
+    for (const node of Object.values(nodes)) {
+        const key = siblingKey(node);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(node);
+    }
+    for (const group of groups.values()) group.sort((a,b) => a.swipeIndex - b.swipeIndex
+        || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    return groups;
+}
+
+function getDepthSiblings(node, groups) {
     if (!node || !graph?.nodes) return [];
-    return Object.values(graph.nodes)
-        .filter((candidate) => candidate.parentId === node.parentId
-            && candidate.sourceIndex === node.sourceIndex
-            && candidate.role === node.role)
-        .sort((a, b) => a.swipeIndex - b.swipeIndex
-            || a.createdAt - b.createdAt
-            || a.id.localeCompare(b.id));
+    return (groups ?? indexSiblings(graph.nodes)).get(siblingKey(node)) ?? [];
 }
 
 function getDepthSiblingIndex(node, siblings = getDepthSiblings(node)) {
@@ -2704,6 +2786,9 @@ function refreshMessageSwipeControls() {
 
     const messageElements = [...chatElement.querySelectorAll(':scope > .mes[mesid]')];
     const liveMessageIds = new Set();
+    const siblingGroups = indexSiblings(graph.nodes);
+    const branchGenerationAvailable = canStartBranchGeneration();
+    const generating = isGenerationInProgress();
     messageElements.forEach((messageElement) => {
         const messageIndex = Number(messageElement.getAttribute('mesid'));
         if (!Number.isInteger(messageIndex) || messageIndex < 0 || messageIndex >= chat.length) return;
@@ -2724,13 +2809,12 @@ function refreshMessageSwipeControls() {
             controls?.remove();
             return;
         }
-        const siblings = getDepthSiblings(node);
+        const siblings = getDepthSiblings(node, siblingGroups);
         const index = getDepthSiblingIndex(node, siblings);
         const hasPrevious = siblings.length > 1;
-        const branchGenerationAvailable = canStartBranchGeneration();
         const canGenerate = node.role !== 'user'
             && branchGenerationAvailable
-            && !isGenerationInProgress();
+            && !generating;
         const rightAction = getBranchSwipeAction(node, siblings, 'right');
         const canGoRight = (canGenerate && rightAction.type === 'generate')
             || rightAction.type === 'jump';
@@ -2859,7 +2943,7 @@ async function handleBranchSwipe(button, scrollAnchor = null) {
     if (!node) return;
     // Do not let the normal debounced edit sync race a user who confirms an
     // edit and immediately swipes. The live chat is now authoritative.
-    syncGraph(true);
+    if (deletionSyncPending || !matchesChat(getChat(), lastChatSignature)) syncGraph(true);
     const currentNode = graph?.nodes?.[button?.dataset?.nodeId];
     if (!currentNode) return;
     // The endpoint ordinarily uses SillyTavern's own controls. This handler
@@ -2977,8 +3061,10 @@ function handleNativeSwipeClick(event) {
         // UI is authoritative at this point, so do not let that old fence
         // preserve a stale tree snapshot.
         if (!isGenerationInProgress()) generationActive = false;
-        refreshLiveChatNodes();
-        syncGraph(true);
+        if (deletionSyncPending || !matchesChat(getChat(), lastChatSignature)) {
+            refreshLiveChatNodes();
+            syncGraph(true);
+        }
     }
     const storedSwipe = Number.isInteger(sourceIndex)
         ? getStoredNativeSwipeAction(sourceIndex, direction)
@@ -3019,6 +3105,9 @@ function updateSelectionPresentation() {
         if (!node) return;
         const isSelected = nodeId === selectedNodeId;
         const isActive = nodeId === currentNodeId;
+        if (button.classList.contains('stplus-branching-node-selected') === isSelected
+            && button.classList.contains('stplus-branching-node-active') === isActive) return;
+        renderedNodes.delete(button);
         button.classList.toggle('stplus-branching-node-selected', isSelected);
         button.classList.toggle('stplus-branching-node-active', isActive);
         button.title = (isActive ? 'Current chat message\n' : '') + (isSelected ? 'Selected for preview/jump\n' : '') + node.label + '\n' + getPreviewText(node);
@@ -3076,6 +3165,7 @@ function handleNodeLayerDoubleClick(event) {
     void jumpToSelected(nodeId, { scrollToNodeId: nodeId });
 }
 
+const renderedNodes = new WeakMap();
 function createNodeButton(node, position, query, metrics) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -3114,8 +3204,8 @@ function render({ centerActiveNode = false, zoomAnchor = null, zoomFocus = null 
     const status = panel.querySelector('.stplus-branching-status');
     if (!(nodeLayer instanceof HTMLElement) || !(edgeLayer instanceof SVGElement) || !(treeCanvas instanceof HTMLElement)) return;
 
-    nodeLayer.replaceChildren();
-    edgeLayer.replaceChildren();
+    const buttons = new Map([...nodeLayer.children].filter(el => el.dataset.nodeId).map(el => [el.dataset.nodeId, el]));
+    const edges = new Map([...edgeLayer.children].map(el => [el.dataset.child, el]));
     const nodes = Object.values(graph.nodes).sort((a, b) => getNodeDepth(a) - getNodeDepth(b) || a.createdAt - b.createdAt);
     const metrics = getTreeLayoutMetrics();
     const query = String(panel.querySelector('.stplus-branching-search')?.value ?? '').trim().toLowerCase();
@@ -3156,8 +3246,20 @@ function render({ centerActiveNode = false, zoomAnchor = null, zoomFocus = null 
     nodes.forEach(layoutNode);
     nodes.forEach((node) => {
         const position = positions.get(node.id);
-        if (position) nodeLayer.appendChild(createNodeButton(node, position, query, metrics));
+        if (!position) return;
+        const old = buttons.get(node.id);
+        buttons.delete(node.id);
+        const stamp = [node.content, node.label, node.name, node.role, node.sourceIndex, node.swipeIndex,
+            position.x, position.y, metrics.nodeSize, metrics.nodeFontSize, query,
+            node.id === selectedNodeId, node.id === getCurrentNodeId()];
+        const previous = renderedNodes.get(old);
+        if (previous && stamp.every((value, i) => value === previous[i])) return;
+        const button = createNodeButton(node, position, query, metrics);
+        renderedNodes.set(button, stamp);
+        if (old) old.replaceWith(button);
+        else nodeLayer.appendChild(button);
     });
+    buttons.forEach(button => button.remove());
     edgeLayer.setAttribute('width', String(canvasWidth));
     edgeLayer.setAttribute('height', String(canvasHeight));
     nodeLayer.style.width = `${canvasWidth}px`;
@@ -3166,15 +3268,22 @@ function render({ centerActiveNode = false, zoomAnchor = null, zoomFocus = null 
         if (!node.parentId || !positions.has(node.parentId)) return;
         const start = positions.get(node.parentId);
         const end = positions.get(node.id);
-        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        const existing = edges.get(node.id);
+        edges.delete(node.id);
+        const coords = [start.x, start.y, end.x, end.y, metrics.nodeRadius].join(',');
+        if (existing?.dataset.coords === coords) return;
+        const line = existing ?? document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.dataset.child = node.id;
+        line.dataset.coords = coords;
         line.setAttribute('x1', String(start.x + metrics.nodeRadius));
         line.setAttribute('y1', String(start.y));
         line.setAttribute('x2', String(end.x + metrics.nodeRadius));
         line.setAttribute('y2', String(end.y));
         line.setAttribute('vector-effect', 'non-scaling-stroke');
         line.classList.add('stplus-branching-edge');
-        edgeLayer.appendChild(line);
+        if (!existing) edgeLayer.appendChild(line);
     });
+    edges.forEach(line => line.remove());
 
     const selected = getSelectedNode();
     if (previewTitle) previewTitle.textContent = selected ? `${selected.label}${selected.variantCount > 1 ? ` · swipe ${selected.swipeIndex + 1}/${selected.variantCount}` : ''}` : 'Select a message node';
