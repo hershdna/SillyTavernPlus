@@ -270,11 +270,27 @@ function createSettingsWindow() {
     charactersSection.append(createCheckbox(
         'stplus-persona-combination-enabled',
         'Persona combination',
-        'Replace single-persona clicks with checkboxes and inject the selected persona descriptions together.',
+        'Choose a primary persona and include additional persona descriptions with the checkboxes.',
         (enabled) => {
             settings.personaCombinationEnabled = enabled;
             callbacks?.onPersonaCombinationChanged?.();
         },
+    ));
+    charactersSection.append(createCheckbox(
+        'stplus-remember-chat-personas',
+        'Remember personas per chat',
+        'Restore saved selections when a chat opens. Use the lock in Persona Management to remember or forget a chat.',
+        (enabled) => {
+            settings.rememberChatPersonas = enabled;
+            callbacks?.onPersonaCombinationChanged?.();
+            refresh();
+        },
+    ));
+    charactersSection.append(createCheckbox(
+        'stplus-remember-new-chat-personas',
+        'Automatically remember new chats',
+        'Remember the native primary persona and selected extras for newly created chats.',
+        (enabled) => { settings.rememberNewChatPersonas = enabled; },
     ));
     charactersSection.append(createCheckbox(
         'stplus-character-description-tag-filter-enabled',
@@ -470,6 +486,13 @@ export function refresh() {
     if (greetingTagsCheckbox) greetingTagsCheckbox.checked = settings.greetingTagsEnabled;
     if (galleryCheckbox) galleryCheckbox.checked = settings.galleryEnabled;
     if (personaCombinationCheckbox) personaCombinationCheckbox.checked = settings.personaCombinationEnabled;
+    const remember = document.getElementById('stplus-remember-chat-personas');
+    const rememberNew = document.getElementById('stplus-remember-new-chat-personas');
+    if (remember) remember.checked = settings.rememberChatPersonas !== false;
+    if (rememberNew) {
+        rememberNew.checked = settings.rememberNewChatPersonas !== false;
+        rememberNew.disabled = settings.rememberChatPersonas === false;
+    }
     if (characterDescriptionTagFilterCheckbox) characterDescriptionTagFilterCheckbox.checked = settings.characterDescriptionTagFilterEnabled;
     if (branchingChatsCheckbox) branchingChatsCheckbox.checked = settings.branchingChatsEnabled;
     if (chatHistoryCheckbox) chatHistoryCheckbox.checked = settings.chatHistoryEnabled;

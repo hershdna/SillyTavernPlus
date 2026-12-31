@@ -20,6 +20,11 @@ let personaObserver = null;
 let refreshScheduled = false;
 let applying = false;
 let lifecycleEventsBound = false;
+const CHAT_KEY = 'stplusPersonas';
+const MEMORY_ID = 'stplus-persona-memory';
+let loadingChat = false;
+let selectionVersion = 0;
+let nativeChoice = null;
 
 /**
  * Combine persona descriptions without changing their internal formatting.
@@ -44,16 +49,77 @@ function isEnabled() {
     return settings?.personaCombinationEnabled !== false;
 }
 
+function memoryEnabled() {
+    return isEnabled() && settings?.rememberChatPersonas !== false;
+}
+
+function currentChat() {
+    const live = globalThis.SillyTavern?.getContext?.() ?? context;
+    const id = live?.getCurrentChatId?.() ?? live?.chatId;
+    const metadata = live?.chatMetadata ?? live?.chat_metadata;
+    if (!id || !metadata) return null;
+    const key = JSON.stringify([live.groupId, live.characters?.[live.characterId]?.avatar, id, metadata.integrity]);
+    return { live, key, metadata };
+}
+
+function remembered() {
+    const value = memoryEnabled() && currentChat()?.metadata[CHAT_KEY];
+    return typeof value?.primary === 'string' && Array.isArray(value.additional) ? value : null;
+}
+
+function available(id) {
+    return typeof id === 'string' && Object.hasOwn(power_user.personas ?? {}, id);
+}
+
+function saveMemory(value) {
+    const chat = currentChat();
+    if (!chat || !memoryEnabled() || loadingChat) return;
+    if (value) {
+        chat.metadata[CHAT_KEY] = value;
+        // Follow an existing native chat lock without creating one on Forget.
+        if (chat.metadata.persona && available(value.primary)) chat.metadata.persona = value.primary;
+    } else {
+        delete chat.metadata[CHAT_KEY];
+    }
+    const previous = globalThis.stplusChatSaveQueue ?? Promise.resolve();
+    globalThis.stplusChatSaveQueue = previous.catch(() => {}).then(async () => {
+        const active = currentChat();
+        if (active?.key !== chat.key) return;
+        const persist = active.live.saveMetadata ?? active.live.saveChat;
+        if (!persist) throw new Error('Chat save unavailable');
+        await persist.call(active.live);
+    }).catch(error => {
+        console.error('[SillyTavernPlus] Persona selection save failed', error);
+        globalThis.toastr?.error('Could not save personas for this chat.');
+    });
+}
+
+function rememberSelection(ids, primary) {
+    const previous = remembered();
+    const chosen = primary ?? ids[0] ?? user_avatar;
+    if (!available(chosen)) {
+        globalThis.toastr?.warning('Choose a primary persona first.');
+        return;
+    }
+    const missing = previous?.additional.filter(id => typeof id === 'string' && !available(id)) ?? [];
+    const additional = [...new Set([...ids, ...missing])].filter(id => id !== chosen);
+    saveMemory({ primary: chosen, additional, ...(ids.length ? {} : { cleared: true }) });
+}
+
 function getSelectedIds() {
-    const available = power_user?.personas ?? {};
+    const record = remembered();
+    if (record) {
+        if (record.cleared || !available(record.primary)) return [];
+        return [...new Set([record.primary, ...record.additional.filter(available)])];
+    }
     const selected = Array.isArray(settings?.personaCombinationSelected)
         ? settings.personaCombinationSelected
         : [];
-    return [...new Set(selected.filter((id) => typeof id === 'string' && id in available))];
+    return [...new Set(selected.filter(available))];
 }
 
 function getPrimaryId(selected = getSelectedIds()) {
-    const primary = settings?.personaCombinationPrimary;
+    const primary = remembered()?.primary ?? settings?.personaCombinationPrimary;
     if (typeof primary === 'string' && selected.includes(primary)) return primary;
     if (typeof user_avatar === 'string' && selected.includes(user_avatar)) return user_avatar;
     return selected[0] ?? null;
@@ -64,6 +130,10 @@ function getOrderedSelectedIds() {
 }
 
 function persistSelection(ids, primary = getPrimaryId(ids)) {
+    if (remembered()) {
+        rememberSelection(ids, ids.includes(primary) ? primary : ids[0]);
+        return;
+    }
     settings.personaCombinationSelected = [...ids];
     settings.personaCombinationPrimary = typeof primary === 'string' && ids.includes(primary) ? primary : null;
     save();
@@ -107,10 +177,15 @@ function setCombinationPrompt(ids) {
 }
 
 async function applySelection(ids = getOrderedSelectedIds()) {
+    if (loadingChat) return;
+    const version = ++selectionVersion;
+    applying = false;
     if (!isEnabled()) {
         clearCombinationPrompt();
         return;
     }
+    const record = remembered();
+    if (!ids.length && record?.cleared && available(record.primary)) ids = [record.primary];
     if (!ids.length) {
         clearCombinationPrompt();
         return;
@@ -125,9 +200,9 @@ async function applySelection(ids = getOrderedSelectedIds()) {
         if (user_avatar !== primaryId) {
             await setUserAvatar(primaryId, { toastPersonaNameChange: false, navigateToCurrent: false });
         }
-        setCombinationPrompt(ordered);
+        if (version === selectionVersion && isEnabled()) setCombinationPrompt(ordered);
     } finally {
-        applying = false;
+        if (version === selectionVersion) applying = false;
     }
 }
 
@@ -138,10 +213,68 @@ function getPersonaCards() {
         : [];
 }
 
+async function restoreSelection() {
+    const record = remembered();
+    if (record && !available(record.primary)) {
+        globalThis.toastr?.warning('The saved primary persona is missing. Its reference has been kept.');
+    }
+    await applySelection();
+    decoratePersonaList();
+}
+
+function updateMemoryButtons(host) {
+    let controls = document.getElementById(MEMORY_ID);
+    if (!memoryEnabled() || !host) {
+        controls?.remove();
+        return;
+    }
+    if (!controls) {
+        controls = document.createElement('span');
+        controls.id = MEMORY_ID;
+        controls.className = 'flex-container flexNoGap';
+        for (const action of ['toggle', 'restore']) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'menu_button fa-solid';
+            button.addEventListener('click', async event => {
+                event.stopPropagation();
+                if (action === 'toggle') {
+                    if (remembered()) {
+                        saveMemory(null);
+                        // Forget only the ST+ association. Keep a native chat lock.
+                        const lock = currentChat()?.metadata.persona;
+                        if (available(lock)) persistSelection([...new Set([...getSelectedIds(), lock])], lock);
+                    }
+                    else {
+                        const ids = getOrderedSelectedIds();
+                        rememberSelection(ids.length ? ids : [user_avatar], getPrimaryId(ids) ?? user_avatar);
+                    }
+                }
+                await restoreSelection();
+            });
+            controls.append(button);
+        }
+    }
+    const saved = Boolean(remembered());
+    const [toggle, restore] = controls.children;
+    for (const [button, icon, title, disabled] of [
+        [toggle, saved ? 'fa-lock' : 'fa-lock-open', saved ? 'Forget personas for this chat' : 'Remember personas for this chat', !currentChat()],
+        [restore, 'fa-rotate-left', 'Restore saved personas for this chat', !saved],
+    ]) {
+        const classes = 'menu_button fa-solid ' + icon;
+        if (button.className !== classes) button.className = classes;
+        button.title = title;
+        button.setAttribute('aria-label', title);
+        button.disabled = disabled || loadingChat;
+    }
+    if (controls.parentElement !== host) host.append(controls);
+}
+
 function updateToolbar() {
     const list = document.querySelector(PERSONA_LIST_SELECTOR);
     if (!(list instanceof HTMLElement) || !isEnabled()) {
         document.getElementById(TOOLBAR_BUTTON_ID)?.remove();
+        updateMemoryButtons(null);
         return;
     }
 
@@ -178,6 +311,7 @@ function updateToolbar() {
     const gridToggle = document.getElementById('persona_grid_toggle');
     const host = gridToggle?.parentElement ?? list.parentElement;
     if (host instanceof HTMLElement && button.parentElement !== host) host.appendChild(button);
+    updateMemoryButtons(host);
 }
 
 function decoratePersonaList() {
@@ -262,6 +396,7 @@ function decoratePersonaList() {
 }
 
 function removeDecorations() {
+    updateMemoryButtons(null);
     document.querySelectorAll(`.${CONTROLS_CLASS}`).forEach((element) => element.remove());
     document.querySelectorAll(`[${DECORATED_ATTRIBUTE}]`).forEach((element) => {
         element.classList.remove('stplus-persona-combine-selected');
@@ -271,10 +406,11 @@ function removeDecorations() {
 }
 
 function scheduleRefresh() {
-    if (refreshScheduled || !isEnabled()) return;
+    if (refreshScheduled || !isEnabled() || loadingChat) return;
     refreshScheduled = true;
     const run = () => {
         refreshScheduled = false;
+        if (loadingChat) return;
         if (!isEnabled()) {
             removeDecorations();
             if (!applying) clearCombinationPrompt();
@@ -289,11 +425,62 @@ function scheduleRefresh() {
 
 function registerLifecycleEvents() {
     if (lifecycleEventsBound) return;
-    const events = ['CHAT_CHANGED', 'PERSONA_CHANGED', 'PERSONA_UPDATED', 'PERSONA_CREATED', 'PERSONA_RENAMED', 'PERSONA_DELETED'];
+    const source = context?.eventSource;
+    const types = context?.eventTypes ?? context?.event_types;
+    if (!source?.on || !types) return;
+    if (types.CHAT_CHANGED) {
+        // ST resolves character/default/chat locks inside CHAT_CHANGED. The
+        // nested PERSONA_CHANGED event is not a manual selection.
+        source.makeFirst?.(types.CHAT_CHANGED, () => {
+            loadingChat = true;
+            nativeChoice = null;
+            selectionVersion++;
+            applying = false;
+            clearCombinationPrompt();
+        });
+        source.on(types.CHAT_CHANGED, async id => {
+            const chat = currentChat();
+            if (typeof id === 'string' && id && chat && id !== String(chat.live.getCurrentChatId?.() ?? chat.live.chatId)) {
+                loadingChat = false;
+                return;
+            }
+            loadingChat = false;
+            if (!isEnabled()) return;
+            if (!chat) {
+                clearCombinationPrompt();
+                updateToolbar();
+                return;
+            }
+            if (!remembered() && available(user_avatar) && (nativeChoice || chat.metadata.persona === user_avatar)) {
+                const ids = getSelectedIds();
+                if (getPrimaryId(ids) !== user_avatar) persistSelection([...new Set([...ids, user_avatar])], user_avatar);
+            }
+            nativeChoice = { key: chat.key, id: user_avatar };
+            await restoreSelection();
+        });
+    }
+    const onCreated = async () => {
+        const chat = currentChat();
+        if (!chat || !memoryEnabled() || settings.rememberNewChatPersonas === false || remembered()) return;
+        const primary = nativeChoice?.key === chat.key && available(nativeChoice.id) ? nativeChoice.id : user_avatar;
+        if (!available(primary)) return;
+        const extras = getOrderedSelectedIds().slice(1);
+        rememberSelection([primary, ...extras], primary);
+        await restoreSelection();
+    };
+    for (const event of [types.CHAT_CREATED, types.GROUP_CHAT_CREATED]) {
+        if (event) source.on(event, onCreated);
+    }
+    const events = ['PERSONA_CHANGED', 'PERSONA_UPDATED', 'PERSONA_CREATED', 'PERSONA_RENAMED', 'PERSONA_DELETED'];
     for (const name of events) {
-        const event = context?.eventTypes?.[name];
-        if (event && context?.eventSource?.on) {
-            context.eventSource.on(event, () => {
+        const event = types[name];
+        if (event) {
+            source.on(event, () => {
+                if (!isEnabled()) return;
+                if (loadingChat) {
+                    if (name === 'PERSONA_CHANGED') nativeChoice = { id: user_avatar };
+                    return;
+                }
                 // A native persona click is authoritative. Keep the selected
                 // native persona as primary instead of switching it back to a
                 // stale combination setting during the refresh.
@@ -301,6 +488,7 @@ function registerLifecycleEvents() {
                     const selected = new Set(getSelectedIds());
                     selected.add(user_avatar);
                     persistSelection([...selected], user_avatar);
+                    setCombinationPrompt(getOrderedSelectedIds());
                 }
                 scheduleRefresh();
             });
@@ -344,15 +532,17 @@ function observePersonaPanel() {
 export function refresh() {
     if (!settings) return;
     if (!isEnabled()) {
+        selectionVersion++;
+        applying = false;
         personaObserver?.disconnect();
         personaObserver = null;
         removeDecorations();
-        if (!applying) clearCombinationPrompt();
+        clearCombinationPrompt();
         return;
     }
     observePersonaPanel();
     decoratePersonaList();
     const ids = getOrderedSelectedIds();
-    if (ids.length && !applying) void applySelection(ids);
+    if ((ids.length || remembered()?.cleared) && !applying) void applySelection(ids);
     else if (!ids.length) clearCombinationPrompt();
 }

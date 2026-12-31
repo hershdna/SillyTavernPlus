@@ -3,6 +3,8 @@ const DEFAULT_SETTINGS = Object.freeze({
     galleryEnabled: true,
     greetingTagsEnabled: true,
     personaCombinationEnabled: true,
+    rememberChatPersonas: true,
+    rememberNewChatPersonas: true,
     personaCombinationSelected: [],
     personaCombinationPrimary: null,
     characterDescriptionTagFilterEnabled: true,
@@ -52,6 +54,8 @@ export function initializeSettings(stContext) {
         galleryEnabled: saved.galleryEnabled !== false,
         greetingTagsEnabled: saved.greetingTagsEnabled !== false,
         personaCombinationEnabled: saved.personaCombinationEnabled !== false,
+        rememberChatPersonas: saved.rememberChatPersonas !== false,
+        rememberNewChatPersonas: saved.rememberNewChatPersonas !== false,
         personaCombinationSelected: Array.isArray(saved.personaCombinationSelected)
             ? [...new Set(saved.personaCombinationSelected.filter((value) => typeof value === 'string' && value))]
             : [],
