@@ -327,7 +327,7 @@ export function initialize(stContext, stSettings) {
                 scheduleRefresh();
             }
         });
-        personaObserver.observe(document.body, {
+        personaObserver.observe(document.getElementById('persona-management-button') ?? document.body, {
             attributes: true,
             attributeFilter: ['class', 'style', 'hidden', 'aria-hidden'],
             childList: true,

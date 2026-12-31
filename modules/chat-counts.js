@@ -195,7 +195,22 @@ export function initialize() {
     scheduleRecentTreeRefresh();
     window.addEventListener('stplus:chat-tree-updated', handleTreeUpdate);
     const observer = new MutationObserver((mutations) => {
-        refresh();
+        const chat = document.getElementById('chat');
+        if (chat) mutations = mutations.filter(record => !chat.contains(record.target));
+        if (!mutations.length) return;
+        const counters = new Set();
+        const selector = SELECTORS.join(', ');
+        for (const { target, addedNodes } of mutations) {
+            const parent = target.nodeType === 1 ? target : target.parentElement;
+            const counter = parent?.closest(selector);
+            if (counter) counters.add(counter);
+            for (const node of addedNodes) {
+                if (node.nodeType !== 1 || !node.isConnected) continue;
+                if (node.matches(selector)) counters.add(node);
+                node.querySelectorAll(selector).forEach(item => counters.add(item));
+            }
+        }
+        counters.forEach(item => { if (item.isConnected) updateCount(item); });
         if (shouldRefreshRecentTreeCounts(mutations)) scheduleRecentTreeRefresh();
     });
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });

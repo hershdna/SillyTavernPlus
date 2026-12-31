@@ -1342,7 +1342,7 @@ function installNativeEditActionObserver() {
             }
         }
     });
-    nativeEditObserver.observe(document.body, { childList: true, subtree: true });
+    nativeEditObserver.observe(document.getElementById('chat') ?? document.body, { childList: true, subtree: true });
 }
 
 function syncMessageSwipe(message, text = message?.mes) {

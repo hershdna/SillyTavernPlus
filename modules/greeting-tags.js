@@ -469,9 +469,26 @@ function bind() {
     document.addEventListener('input', event => {
         if (event.target.matches('.alternate_greeting_text, #firstmessage_textarea, .stplus-branching-search')) queue();
     });
+    const surfaces = '.alternate_grettings, .swipe_picker_popup, #stplus-branching-chats-window';
+    const relevant = surfaces + ', .mes[mesid="0"] .ch_name';
     const observer = new MutationObserver(mutations => {
-        if (mutations.some(mutation => !mutation.target.closest?.(`[${OWNED}]`) &&
-            [...mutation.addedNodes, ...mutation.removedNodes].some(node => node.nodeType === 1 && !node.hasAttribute(OWNED)))) queue();
+        if (queued || settings?.greetingTagsEnabled === false) return;
+        for (const { target, addedNodes, removedNodes } of mutations) {
+            if (removedNodes.length && target.matches?.('.alternate_greetings_list')) {
+                queue();
+                return;
+            }
+            if (!addedNodes.length || target.closest?.(`[${OWNED}]`)) continue;
+            const message = target.closest?.('.mes');
+            if (message && message.getAttribute('mesid') !== '0') continue;
+            for (const node of addedNodes) {
+                if (node.nodeType !== 1 || node.hasAttribute(OWNED)) continue;
+                if (target.closest?.(surfaces) || node.matches(relevant) || node.querySelector(relevant)) {
+                    queue();
+                    return;
+                }
+            }
+        }
     });
     observer.observe(document.body, { childList: true, subtree: true });
 }
