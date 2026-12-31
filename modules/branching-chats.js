@@ -1082,11 +1082,14 @@ function getNodeVariantId(node) {
     return String(node?.id ?? `legacy-${Number(node?.swipeIndex) || 0}`);
 }
 
+function cloneMessageBody(message) {
+    const { swipes, swipe_info, ...body } = message ?? {};
+    return clone(body) ?? {};
+}
+
 function createTurnBase(node) {
-    const source = clone(node?.message) ?? {};
-    delete source.swipes;
+    const source = cloneMessageBody(node?.message);
     delete source.swipe_id;
-    delete source.swipe_info;
     source.mes = String(node?.content ?? source.mes ?? '');
     return source;
 }
@@ -1199,25 +1202,37 @@ function rebuildTurnRecords(targetGraph) {
 // reconciliation missed one of its siblings. The record is canonical, so
 // restore those meaningful variants as navigable tree nodes rather than
 // silently making them unreachable.
-function ensureTurnRecordNodes(targetGraph) {
-    const records = ensureTurnRecords(targetGraph);
+function turnArrays(record) {
+    const swipes = record.variants.map(variant => String(variant?.text ?? ''));
+    const info = record.variants.map(variant => variant?.swipeInfo);
+    return info.some(value => value !== undefined) ? { swipes, swipe_info: clone(info) } : { swipes };
+}
+
+function ensureTurnRecordNodes(targetGraph, records = ensureTurnRecords(targetGraph), views = new Map()) {
+    const groups = new Map();
+    for (const node of Object.values(targetGraph.nodes ?? {})) {
+        const key = getNodeTurnId(node);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(node);
+    }
     Object.entries(records).forEach(([turnId, record]) => {
-        const siblings = Object.values(targetGraph?.nodes ?? {})
-            .filter((node) => getNodeTurnId(node) === turnId);
+        const siblings = groups.get(turnId);
+        if (!siblings) return;
         const template = siblings[0];
         if (!template || !Array.isArray(record?.variants)) return;
-        const swipes = record.variants.map((variant) => String(variant?.text ?? ''));
-        const swipeInfo = record.variants.map((variant) => variant?.swipeInfo);
+        const ids = new Set(siblings.map(node => node.variantId));
+        const slots = new Set(siblings.map(node => Number(node.swipeIndex)));
+        let arrays = views.get(turnId)?.arrays;
         record.variants.forEach((variant, swipeIndex) => {
-            if (siblings.some((node) => node.variantId === variant.id || Number(node.swipeIndex) === swipeIndex)) return;
+            if (ids.has(variant.id) || slots.has(swipeIndex)) return;
             const content = String(variant?.text ?? '');
+            arrays ??= turnArrays(record);
             const syntheticMessage = {
                 ...(clone(record.base) ?? {}),
-                swipes: [...swipes],
+                ...arrays,
                 swipe_id: swipeIndex,
                 mes: content,
             };
-            if (swipeInfo.some((value) => value !== undefined)) syntheticMessage.swipe_info = clone(swipeInfo);
             if (!isRepresentableVariant(syntheticMessage, swipeIndex, content)) return;
             const id = typeof variant?.id === 'string'
                 && variant.id
@@ -1225,8 +1240,9 @@ function ensureTurnRecordNodes(targetGraph) {
                 ? variant.id
                 : newId();
             variant.id = id;
+            const { message, ...metadata } = template;
             const node = {
-                ...clone(template),
+                ...clone(metadata),
                 id,
                 key: getNodeKey(template.parentId, template.sourceIndex, swipeIndex, content),
                 swipeIndex,
@@ -1238,7 +1254,8 @@ function ensureTurnRecordNodes(targetGraph) {
                 createdAt: Number(template.createdAt) || Date.now(),
             };
             targetGraph.nodes[id] = node;
-            siblings.push(node);
+            ids.add(id);
+            slots.add(swipeIndex);
         });
     });
     return targetGraph;
@@ -1270,6 +1287,7 @@ function compactGraph(targetGraph, { includeRecords = true } = {}) {
 function hydrateGraph(targetGraph) {
     if (!targetGraph || typeof targetGraph !== 'object') return targetGraph;
     const records = ensureTurnRecords(targetGraph);
+    const views = new Map();
     Object.values(targetGraph.nodes ?? {}).forEach((node) => {
         const messageRef = getNodeMessageRef(node);
         node.messageRef = messageRef;
@@ -1289,11 +1307,18 @@ function hydrateGraph(targetGraph) {
         }
         const message = clone(record.base) ?? {};
         if (Array.isArray(record.variants) && record.variants.length > 0) {
-            message.swipes = record.variants.map((variant) => String(variant?.text ?? ''));
-            const variantIndex = Math.max(0, record.variants.findIndex((variant) => variant.id === node.variantId));
+            let view = views.get(node.turnId);
+            if (!view) {
+                const positions = new Map();
+                record.variants.forEach((variant, index) => {
+                    if (!positions.has(variant.id)) positions.set(variant.id, index);
+                });
+                view = { arrays: turnArrays(record), positions };
+                views.set(node.turnId, view);
+            }
+            Object.assign(message, view.arrays);
+            const variantIndex = view.positions.get(node.variantId) ?? 0;
             message.swipe_id = variantIndex;
-            const swipeInfo = record.variants.map((variant) => variant?.swipeInfo);
-            if (swipeInfo.some((value) => value !== undefined)) message.swipe_info = clone(swipeInfo);
             node.swipeIndex = variantIndex;
             node.content = message.swipes[variantIndex] ?? String(node.content ?? '');
         }
@@ -1301,7 +1326,7 @@ function hydrateGraph(targetGraph) {
         restoreActiveSwipeDisplayMetadata(message);
         node.message = message;
     });
-    ensureTurnRecordNodes(targetGraph);
+    ensureTurnRecordNodes(targetGraph, records, views);
     return targetGraph;
 }
 
@@ -1868,10 +1893,11 @@ function findNodeByStructuralSlot(parentId, sourceIndex, swipeIndex, message, gr
     return candidates.length === 1 ? candidates[0] : null;
 }
 
-function snapshotMessageForSwipe(message, swipeIndex, content) {
-    const snapshot = clone(message) ?? {};
+function snapshotMessageForSwipe(message, swipeIndex, content, batch) {
+    const snapshot = batch ? cloneMessageBody(message) : clone(message) ?? {};
+    if (batch) batch.push(snapshot);
     snapshot.mes = content;
-    if (Array.isArray(snapshot.swipes) && snapshot.swipes.length > 0) {
+    if (Array.isArray(message.swipes) && message.swipes.length > 0) {
         snapshot.swipe_id = swipeIndex;
     }
     // `message.extra` represents whichever swipe happens to be visible at
@@ -1888,7 +1914,7 @@ function snapshotMessageForSwipe(message, swipeIndex, content) {
     return snapshot;
 }
 
-function updateNodeFromMessage(node, message, sourceIndex, swipeIndex, content, variantCount) {
+function updateNodeFromMessage(node, message, sourceIndex, swipeIndex, content, variantCount, batch) {
     node.key = getNodeKey(node.parentId, sourceIndex, swipeIndex, content);
     node.content = content;
     node.sourceIndex = sourceIndex;
@@ -1899,11 +1925,11 @@ function updateNodeFromMessage(node, message, sourceIndex, swipeIndex, content, 
     node.variantId = getNodeVariantId(node);
     node.name = String(message?.name ?? '');
     node.label = getNodeLabel(message, sourceIndex, swipeIndex, variantCount);
-    node.message = snapshotMessageForSwipe(message, swipeIndex, content);
+    node.message = snapshotMessageForSwipe(message, swipeIndex, content, batch);
     setMessageNodeId(message, swipeIndex, node.id);
 }
 
-function ensureNode(parentId, message, sourceIndex, swipeIndex, content, variantCount) {
+function ensureNode(parentId, message, sourceIndex, swipeIndex, content, variantCount, batch) {
     const key = getNodeKey(parentId, sourceIndex, swipeIndex, content);
     const persistedId = getMessageNodeId(message, swipeIndex);
     
@@ -1923,7 +1949,7 @@ function ensureNode(parentId, message, sourceIndex, swipeIndex, content, variant
         // authoritative; preserve it and update its structural slot instead
         // of creating a duplicate node for the shifted swipe.
         persistedNode.parentId = normalizedParentId;
-        updateNodeFromMessage(persistedNode, message, sourceIndex, swipeIndex, content, variantCount);
+        updateNodeFromMessage(persistedNode, message, sourceIndex, swipeIndex, content, variantCount, batch);
         return persistedNode;
     }
     // The message-level ID is preferred, followed by the exact content key.
@@ -1933,12 +1959,12 @@ function ensureNode(parentId, message, sourceIndex, swipeIndex, content, variant
     const existing = findNodeByKey(key)
         ?? findNodeByStructuralSlot(parentId, sourceIndex, swipeIndex, message);
     if (existing) {
-        updateNodeFromMessage(existing, message, sourceIndex, swipeIndex, content, variantCount);
+        updateNodeFromMessage(existing, message, sourceIndex, swipeIndex, content, variantCount, batch);
         return existing;
     }
     const nodeId = newId();
     setMessageNodeId(message, swipeIndex, nodeId);
-    const snapshot = snapshotMessageForSwipe(message, swipeIndex, content);
+    const snapshot = snapshotMessageForSwipe(message, swipeIndex, content, batch);
     const node = {
         id: nodeId,
         key,
@@ -2103,11 +2129,22 @@ function syncGraph(force = false) {
             ? requestedSwipeIndex
             : variants.findIndex((content, swipeIndex) => isRepresentableVariant(message, swipeIndex, content));
         let activeNode = null;
+        const batch = variants.length > 1 ? [] : null;
         variants.forEach((content, swipeIndex) => {
             if (!isRepresentableVariant(message, swipeIndex, content)) return;
-            const node = ensureNode(parentId, message, sourceIndex, swipeIndex, content, variants.length);
+            const node = ensureNode(parentId, message, sourceIndex, swipeIndex, content, variants.length, batch);
             if (swipeIndex === activeSwipeIndex) activeNode = node;
         });
+        // Capture once after all stable IDs have been assigned. Siblings read
+        // these arrays, while live chat and jump replacements own their copies.
+        if (batch?.length) {
+            const swipes = clone(message.swipes);
+            const info = clone(message.swipe_info);
+            for (const snapshot of batch) {
+                snapshot.swipes = swipes;
+                if (info !== undefined) snapshot.swipe_info = info;
+            }
+        }
         if (activeNode) {
             activePath.push(activeNode.id);
             parentId = activeNode.id;
@@ -2685,11 +2722,9 @@ function getExportPath() {
 }
 
 function flattenForExport(node) {
-    const message = clone(node?.message) ?? {};
+    const message = cloneMessageBody(node?.message);
     message.mes = String(node?.content ?? message.mes ?? '');
-    delete message.swipes;
     delete message.swipe_id;
-    delete message.swipe_info;
     return message;
 }
 

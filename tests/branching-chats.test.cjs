@@ -733,6 +733,51 @@ function persistenceFixture() {
     return { api, live, tree, sandbox, writes, uploads, saves, fire };
 }
 
+test('sync shares detached swipe lists per turn and keeps node formatting private', () => {
+    const f = persistenceFixture();
+    const turn = {
+        mes: 'first', swipes: ['first', 'second'], swipe_id: 0,
+        swipe_info: [{ extra: { display_text: 'one' } }, { extra: { display_text: 'two' } }],
+    };
+    f.live.chat = [turn, structuredClone(turn)];
+    const api = vm.runInContext(`
+        graph = createGraph('a');
+        loadedChatKey = getChatIdentity();
+        render = refreshMessageSwipeControls = notifyTreeUpdated = () => {};
+        syncGraph(true);
+        ({ graph, syncGraph, createJumpReplacementMessage, flattenForExport })
+    `, f.sandbox);
+    const nodes = Object.values(api.graph.nodes);
+    assert.equal(nodes.length, 4);
+    const [first, second, next] = nodes;
+    assert.equal(first.message.swipes, second.message.swipes);
+    assert.equal(first.message.swipe_info, second.message.swipe_info);
+    assert.notEqual(first.message.swipes, next.message.swipes);
+    assert.notEqual(first.message.swipe_info, next.message.swipe_info);
+    assert.notEqual(first.message.swipes, turn.swipes);
+    assert.equal(first.message.swipe_info[1].extra.stplusBranchingNodeId, second.id);
+    assert.equal(first.message.extra.display_text, 'one');
+    assert.equal(second.message.extra.display_text, 'two');
+    const jump = api.createJumpReplacementMessage(second);
+    jump.swipes.pop();
+    jump.swipe_info[0].extra.display_text = 'changed';
+    assert.equal(first.message.swipes.length, 2);
+    assert.equal(first.message.swipe_info[0].extra.display_text, 'one');
+    turn.mes = 'updated';
+    turn.swipe_info[1].extra.display_text = 'new formatting';
+    assert.equal(second.message.swipe_info[1].extra.display_text, 'two');
+    api.syncGraph(true);
+    assert.equal(second.message.swipes[0], 'updated');
+    assert.equal(second.message.extra.display_text, 'new formatting');
+    assert.equal(api.flattenForExport(first).swipes, undefined);
+    const recovered = f.api.hydrateGraph(JSON.parse(f.writes.at(-1)));
+    const a = recovered.nodes[first.id].message, b = recovered.nodes[second.id].message;
+    assert.equal(a.swipes, b.swipes);
+    assert.equal(a.swipe_info, b.swipe_info);
+    assert.equal(a.mes, 'updated');
+    assert.equal(b.extra.display_text, 'new formatting');
+});
+
 test('one recovery write feeds sidecar upload and leaves the compact chat index intact', async () => {
     const f = persistenceFixture();
     f.api.schedulePersist();
@@ -745,6 +790,7 @@ test('one recovery write feeds sidecar upload and leaves the compact chat index 
     assert.equal(index.turnRecords, undefined);
     const recovered = f.api.hydrateGraph(JSON.parse(f.writes[0]));
     assert.deepEqual(Array.from(recovered.nodes.n0.message.swipes), ['edited 🌳', 'other']);
+    assert.equal(recovered.nodes.n0.message.swipes, recovered.nodes.n1.message.swipes);
 });
 
 test('jump before upload uses the new path and a switched chat cannot inherit a pending save', async () => {
