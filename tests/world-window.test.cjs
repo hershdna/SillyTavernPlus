@@ -35,6 +35,12 @@ test('corner resize saves into native MovingUI state, not separate local geometr
     assert.equal(storage.has('stplus.worldsWindow'),false);
     assert.equal(saves(),1);
 });
+test('closing a temporarily scaled World Info window preserves the saved layout', () => {
+    const {api,ctx,saves} = load({WorldInfo:{left:100,width:900}});
+    api.closeFloatingWorlds();
+    assert.equal(ctx.powerUserSettings.movingUIState.WorldInfo.width,900);
+    assert.equal(saves(),0);
+});
 test('close hides the panel without restoring stale inline geometry', () => {
     const {api,panel,ctx} = load();
     panel.style.left = '60px';

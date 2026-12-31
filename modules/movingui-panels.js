@@ -41,6 +41,17 @@ const GENERIC_FLOATING_PANEL_SELECTORS = [
     '[data-dragged]',
 ];
 
+// Document fallbacks are only needed between pointer down and release.
+export function trackGesture(event, move, stop) {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const mouse = event.pointerId === undefined;
+    document.addEventListener(mouse ? 'mousemove' : 'pointermove', move, options);
+    document.addEventListener(mouse ? 'mouseup' : 'pointerup', stop, options);
+    if (!mouse) document.addEventListener('pointercancel', stop, options);
+    return controller;
+}
+
 function selectors(...groups) {
     return [...new Set(groups.flat())].join(',');
 }

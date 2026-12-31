@@ -174,10 +174,14 @@ export function refresh() {
         return;
     }
 
-    if (clickToFrontEnabled || openOnTopEnabled) bindListeners();
-    else unbindListeners();
+    bindListeners();
+    if (!openOnTopEnabled) {
+        knownPanelVisibility.clear();
+        panelSnapshotInitialized = false;
+        return;
+    }
 
-    const currentPanels = getMovingUiPanels();
+    const currentPanels = new Set(getMovingUiPanels());
     if (!panelSnapshotInitialized) {
         for (const panel of currentPanels) knownPanelVisibility.set(panel, isPanelVisible(panel));
         panelSnapshotInitialized = true;
@@ -192,7 +196,7 @@ export function refresh() {
         knownPanelVisibility.set(panel, visible);
     }
     for (const panel of knownPanelVisibility.keys()) {
-        if (!currentPanels.includes(panel)) knownPanelVisibility.delete(panel);
+        if (!currentPanels.has(panel)) knownPanelVisibility.delete(panel);
     }
     panelSnapshotInitialized = true;
 }

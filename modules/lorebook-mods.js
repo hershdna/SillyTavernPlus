@@ -62,7 +62,9 @@ function applyWorldWindowState(panel) {
 function closeFloatingWorlds() {
     const panel = document.getElementById('WorldInfo');
     if (!panel) return;
-    writeWorldWindowState(panel);
+    if (settings?.movingUiProtectLayout === false || !context?.powerUserSettings?.movingUIState?.WorldInfo) {
+        writeWorldWindowState(panel);
+    }
     panel.classList.add('closedDrawer');
     panel.classList.remove('openDrawer', WORLD_WINDOW_CLASS);
     panel.style.display = 'none';

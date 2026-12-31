@@ -1,5 +1,5 @@
 import { applySavedMovingUiState, normalizePanelPosition, preserveResponsiveMovingUiDimensions, setPanelViewportPosition } from './movingui-drag.js';
-import { MOVINGUI_RESIZE_EXCLUDED_SELECTOR, MOVINGUI_RESIZE_PANEL_SELECTOR } from './movingui-panels.js';
+import { trackGesture, MOVINGUI_RESIZE_EXCLUDED_SELECTOR, MOVINGUI_RESIZE_PANEL_SELECTOR } from './movingui-panels.js';
 
 const RESIZE_HANDLE_CLASS = 'stplus-movingui-resize-handle';
 const READY_ATTRIBUTE = 'data-stplus-movingui-resize-ready';
@@ -61,15 +61,18 @@ function getCandidatePanels() {
 }
 
 function applyResizeConstraints(panel) {
+    if (!isUnboundedPanel(panel)) {
+        restoreResizeConstraints(panel);
+        return;
+    }
     if (!originalResizeConstraints.has(panel)) {
         originalResizeConstraints.set(panel, {
             maxWidth: panel.style.maxWidth,
             maxHeight: panel.style.maxHeight,
         });
     }
-    if (!isUnboundedPanel(panel)) return;
-    panel.style.maxWidth = 'none';
-    panel.style.maxHeight = 'none';
+    if (panel.style.maxWidth !== 'none') panel.style.maxWidth = 'none';
+    if (panel.style.maxHeight !== 'none') panel.style.maxHeight = 'none';
 }
 
 function restoreResizeConstraints(panel) {
@@ -197,6 +200,7 @@ function addResizeHandles(panel) {
     const stopResizing = (event) => {
         if (!matchesPointer(event)) return;
         const handle = resizeState.handle;
+        resizeState.gesture.abort();
         resizeState = null;
         activeResizes.delete(panel);
         if (event.pointerId !== undefined && handle.hasPointerCapture?.(event.pointerId)) {
@@ -268,6 +272,7 @@ function addResizeHandles(panel) {
             activeResizes.add(panel);
             const styles = getComputedStyle(panel);
             resizeState = {
+                gesture: trackGesture(event, resize, stopResizing),
                 corner,
                 handle,
                 pointerId: event.pointerId ?? null,
@@ -296,33 +301,11 @@ function addResizeHandles(panel) {
         handleElements.push(handle);
     });
 
-    const resizeWithMouse = (event) => {
-        if (resizeState?.pointerId === null) resize(event);
-    };
-    const stopMouseResize = (event) => {
-        if (resizeState?.pointerId === null) stopResizing(event);
-    };
-    const resizeWithPointer = (event) => {
-        if (resizeState?.pointerId !== null && resizeState?.pointerId !== undefined) resize(event);
-    };
-    const stopPointerResize = (event) => {
-        if (resizeState?.pointerId !== null && resizeState?.pointerId !== undefined) stopResizing(event);
-    };
-    document.addEventListener('mousemove', resizeWithMouse);
-    document.addEventListener('mouseup', stopMouseResize);
-    document.addEventListener('pointermove', resizeWithPointer);
-    document.addEventListener('pointerup', stopPointerResize);
-    document.addEventListener('pointercancel', stopPointerResize);
-
     return () => {
+        resizeState?.gesture.abort();
         resizeState = null;
         activeResizes.delete(panel);
         resizedPanels.delete(panel);
-        document.removeEventListener('mousemove', resizeWithMouse);
-        document.removeEventListener('mouseup', stopMouseResize);
-        document.removeEventListener('pointermove', resizeWithPointer);
-        document.removeEventListener('pointerup', stopPointerResize);
-        document.removeEventListener('pointercancel', stopPointerResize);
         handleElements.forEach((handle) => handle.remove());
         panel.removeAttribute(READY_ATTRIBUTE);
     };

@@ -1,5 +1,5 @@
 import { saveSettings } from '/script.js';
-import { MOVINGUI_DRAG_PANEL_SELECTOR, MOVINGUI_SAVED_STATE_PANEL_SELECTOR } from './movingui-panels.js';
+import { trackGesture, MOVINGUI_DRAG_PANEL_SELECTOR, MOVINGUI_SAVED_STATE_PANEL_SELECTOR } from './movingui-panels.js';
 
 const DRAG_HANDLE_CLASS = 'stplus-movingui-drag-handle';
 const READY_ATTRIBUTE = 'data-stplus-movingui-drag-ready';
@@ -138,12 +138,19 @@ export function refreshSavedMovingUiState() {
     });
 }
 
+const restoreTimers = new Set();
 function scheduleSavedStateRefresh() {
+    for (const timer of restoreTimers) window.clearTimeout(timer);
+    restoreTimers.clear();
     // Native chat/preset handlers can finish in a later task. Retry briefly
     // so both startup and CHAT_CHANGED/CHAT_LOADED settle before we apply the
     // selected preset's geometry. This does not run during normal dragging.
     [0, 100, 500].forEach((delay) => {
-        window.setTimeout(refreshSavedMovingUiState, delay);
+        const timer = window.setTimeout(() => {
+            restoreTimers.delete(timer);
+            refreshSavedMovingUiState();
+        }, delay);
+        restoreTimers.add(timer);
     });
 }
 
@@ -152,7 +159,7 @@ function bindLifecycleListeners() {
     const eventSource = context?.eventSource;
     const eventTypes = context?.eventTypes;
     if (!eventSource?.on || !eventTypes) return;
-    ['APP_READY', 'SETTINGS_LOADED', 'SETTINGS_UPDATED', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_CREATED']
+    ['APP_READY', 'SETTINGS_LOADED', 'MOVABLE_PANELS_RESET', 'CHAT_CHANGED', 'CHAT_LOADED', 'CHAT_CREATED']
         .map((name) => eventTypes[name])
         .filter(Boolean)
         .forEach((eventName) => eventSource.on(eventName, scheduleSavedStateRefresh));
@@ -281,6 +288,7 @@ function addDragHandle(panel) {
         }
         const rect = normalizePanelPosition(panel);
         dragState = {
+            gesture: trackGesture(event, move, stopDragging),
             pointerId: event.pointerId ?? null,
             startX: event.clientX,
             startY: event.clientY,
@@ -301,6 +309,7 @@ function addDragHandle(panel) {
     };
     const stopDragging = (event) => {
         if (!matchesPointer(event)) return;
+        dragState.gesture.abort();
         dragState = null;
         if (event.pointerId !== undefined && handle.hasPointerCapture?.(event.pointerId)) handle.releasePointerCapture(event.pointerId);
         saveMovingUiState(panel);
@@ -316,31 +325,9 @@ function addDragHandle(panel) {
     handle.addEventListener('pointercancel', stopDragging);
     handle.addEventListener('lostpointercapture', stopDragging);
 
-    const moveWithMouse = (event) => {
-        if (dragState?.pointerId === null) move(event);
-    };
-    const stopMouse = (event) => {
-        if (dragState?.pointerId === null) stopDragging(event);
-    };
-    const moveWithPointer = (event) => {
-        if (dragState?.pointerId !== null && dragState?.pointerId !== undefined) move(event);
-    };
-    const stopPointer = (event) => {
-        if (dragState?.pointerId !== null && dragState?.pointerId !== undefined) stopDragging(event);
-    };
-    document.addEventListener('mousemove', moveWithMouse);
-    document.addEventListener('mouseup', stopMouse);
-    document.addEventListener('pointermove', moveWithPointer);
-    document.addEventListener('pointerup', stopPointer);
-    document.addEventListener('pointercancel', stopPointer);
-
     return () => {
+        dragState?.gesture.abort();
         dragState = null;
-        document.removeEventListener('mousemove', moveWithMouse);
-        document.removeEventListener('mouseup', stopMouse);
-        document.removeEventListener('pointermove', moveWithPointer);
-        document.removeEventListener('pointerup', stopPointer);
-        document.removeEventListener('pointercancel', stopPointer);
         handle.remove();
         header.classList.remove('stplus-movingui-header');
         panel.removeAttribute(READY_ATTRIBUTE);

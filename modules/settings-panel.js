@@ -349,6 +349,15 @@ function createSettingsWindow() {
 
     const movingUiSection = createSettingsSection('MovingUI');
     movingUiSection.append(createCheckbox(
+        'stplus-movingui-protect-layout',
+        'Protect MovingUI layout',
+        'Keep browser resizing and zoom from saving temporary window positions and sizes. Manual moves, resizing and preset saves still work.',
+        (enabled) => {
+            settings.movingUiProtectLayout = enabled;
+            callbacks?.onMovingUiProtectionChanged?.();
+        },
+    ));
+    movingUiSection.append(createCheckbox(
         'stplus-movingui-resize-enabled',
         'MovingUI corner resizing',
         'Add four-corner resize handles to SillyTavern and third-party MovingUI windows.',
@@ -446,6 +455,8 @@ export function refresh() {
     const chatHistoryCheckbox = document.getElementById('stplus-chat-history-enabled');
     const formattedMessageEditCheckbox = document.getElementById('stplus-formatted-message-edit-enabled');
     const movingUiResizeCheckbox = document.getElementById('stplus-movingui-resize-enabled');
+    const protection = document.getElementById('stplus-movingui-protect-layout');
+    if (protection) protection.checked = settings.movingUiProtectLayout !== false;
     const movingUiDragCheckbox = document.getElementById('stplus-movingui-drag-enabled');
     const movingUiBringToFrontCheckbox = document.getElementById('stplus-movingui-bring-to-front-enabled');
     const movingUiOpenOnTopCheckbox = document.getElementById('stplus-movingui-open-on-top-enabled');

@@ -14,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-    const MODULE_CACHE_VERSION = '0.5.302';
+    const MODULE_CACHE_VERSION = '0.5.303';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -62,6 +62,8 @@
                 loadModule('gallery/index'),
             ]);
             const settings = settingsStore.initializeSettings(context);
+            const layout = await loadModule('movingui-layout');
+            layout.initialize(context, settings);
             // greeting-tags is a default-exported module, unlike the other
             // feature modules in this list. Normalize its namespace here so a
             // fresh SillyTavern load initializes the complete extension.
@@ -98,6 +100,7 @@
                 onLorebookModsChanged: () => lorebookMods.refresh(),
                 onChatLorebooksChanged: () => chatLorebooks.refresh(),
                 onMovingUiResizeChanged: () => movingUiResize.refresh(),
+                onMovingUiProtectionChanged: () => layout.refresh(),
                 onMovingUiDragChanged: () => movingUiDrag.refresh(),
                 onMovingUiBringToFrontChanged: () => movingUiFront.refresh(),
                 onMovingUiOpenOnTopChanged: () => movingUiFront.refresh(),
