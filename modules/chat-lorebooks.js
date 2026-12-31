@@ -75,16 +75,26 @@ function mountControl() {
 function refreshControl() {
     const panel = mountControl();
     if (!(panel instanceof HTMLElement)) return;
-    panel.hidden = !isEnabled();
+    if (panel.hidden !== !isEnabled()) panel.hidden = !isEnabled();
     if (panel.hidden) return;
     const select = panel.querySelector('.stplus-chat-lorebooks-select');
     const status = panel.querySelector('.stplus-chat-lorebooks-status');
     if (!(select instanceof HTMLSelectElement) || !(status instanceof HTMLElement)) return;
     const selected = selectedBooks();
+    const names = Array.isArray(world_names) ? world_names : [];
     if (document.activeElement !== select) {
-        select.replaceChildren(...(Array.isArray(world_names) ? world_names : []).map((name) => new Option(name, name, false, selected.includes(name))));
+        const active = new Set(selected);
+        if (select.options.length !== names.length || names.some((name, i) => select.options[i].value !== name)) {
+            select.replaceChildren(...names.map(name => new Option(name, name, false, active.has(name))));
+        } else {
+            for (const option of select.options) {
+                const checked = active.has(option.value);
+                if (option.selected !== checked) option.selected = checked;
+            }
+        }
     }
-    status.textContent = selected.length ? `${selected.length} selected for this chat` : 'No chat-only lorebooks selected';
+    const label = selected.length ? `${selected.length} selected for this chat` : 'No chat-only lorebooks selected';
+    if (status.textContent !== label) status.textContent = label;
 }
 
 async function appendSelectedChatLore({ globalLore = [], characterLore = [], chatLore = [], personaLore = [] } = {}) {

@@ -14,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-    const MODULE_CACHE_VERSION = '0.5.305';
+    const MODULE_CACHE_VERSION = '0.5.306';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -136,12 +136,22 @@
                 movingUiFront.refresh();
                 movingUiWindowManager.refresh();
             };
+            // A refresh writes into watched drawers. Route those synchronous
+            // writes to local consumers without requesting another global scan.
+            const runScheduledScan = () => {
+                try {
+                    scan();
+                } finally {
+                    const own = observer.takeRecords();
+                    if (own.length) routeMutations(own, false);
+                }
+            };
             const scheduleScan = (windowsOnly = false) => {
                 if (!windowsOnly) fullScan = true;
                 if (scanScheduled) return;
                 scanScheduled = true;
-                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(scan);
-                else window.setTimeout(scan, 0);
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(runScheduledScan);
+                else window.setTimeout(runScheduledScan, 0);
             };
             const frontingMutationSelector = '#movingDivs, #top-settings-holder, #top-bar, [data-dragged], [role="dialog"], .stplus-branching-window, .ui-dialog, .ui-autocomplete, .popup';
             const branchingWindowSelector = '#stplus-branching-chats-window';
@@ -172,7 +182,7 @@
             // Perform the branch module's initial install/sync once. Later
             // generic UI scans intentionally leave its selection state alone.
             branchingChats.refresh();
-            const observer = new MutationObserver((mutations) => {
+            const routeMutations = (mutations, allowScan) => {
                 const counts = [];
                 const children = [];
                 let windowsOnly = false;
@@ -180,7 +190,7 @@
                 for (const record of mutations) {
                     if (record.type !== 'attributes') counts.push(record);
                     if (record.type === 'childList') children.push(record);
-                    if (needsScan || record.type === 'characterData' || !isRelevantMutation(record)) continue;
+                    if (!allowScan || needsScan || record.type === 'characterData' || !isRelevantMutation(record)) continue;
                     if (record.attributeName !== 'style' || !record.target.matches('[data-dragged], .draggable, .ui-dialog')) {
                         needsScan = true;
                     } else {
@@ -190,7 +200,8 @@
                 if (needsScan || windowsOnly) scheduleScan(!needsScan);
                 if (children.length) greetingTagsApi.handleMutations(children);
                 if (counts.length) chatCounts.handleMutations(counts);
-            });
+            };
+            const observer = new MutationObserver(records => routeMutations(records, true));
             observer.observe(document.body, {
                 attributes: true,
                 attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-dragged'],
