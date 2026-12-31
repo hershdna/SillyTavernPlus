@@ -241,11 +241,11 @@ function getMessageFingerprint(message) {
     ].join('|'));
 }
 
-function getMessagePathId(message, index) {
+function getMessagePathId(message, index, fingerprint) {
     const swipeIndex = getSwipeIndex(message);
     const nodeId = getMessageNodeId(message, swipeIndex);
     if (nodeId) return nodeId;
-    return `message:${index}:${swipeIndex}:${getMessageFingerprint(message)}`;
+    return `message:${index}:${swipeIndex}:${fingerprint ?? getMessageFingerprint(message)}`;
 }
 
 function getCompleteActivePath(chat) {
@@ -261,7 +261,7 @@ function getCompleteActivePath(chat) {
 function getActivePathIds(chat) {
     const activePath = getCompleteActivePath(chat);
     if (activePath) return activePath;
-    return chat.map(getMessagePathId);
+    return chat.map((message, index) => getMessagePathId(message, index));
 }
 
 function getMessageRole(message) {
@@ -274,15 +274,18 @@ function getMessageText(message) {
     return String(message?.mes ?? '').trim();
 }
 
-function getSnapshotMessages(chat) {
-    return chat.map((message, index) => ({
-        id: getMessagePathId(message, index),
-        index,
-        role: getMessageRole(message),
-        name: String(message?.name ?? '').trim(),
-        text: getMessageText(message),
-        fingerprint: getMessageFingerprint(message),
-    }));
+function getSnapshotMessages(chat, path) {
+    return chat.map((message, index) => {
+        const fingerprint = getMessageFingerprint(message);
+        return {
+            id: path?.[index] ?? getMessagePathId(message, index, fingerprint),
+            index,
+            role: getMessageRole(message),
+            name: String(message?.name ?? '').trim(),
+            text: getMessageText(message),
+            fingerprint,
+        };
+    });
 }
 
 function normalizeUndoState(raw) {
@@ -398,9 +401,8 @@ function recordSourcesMatch(record, messages) {
 function getSnapshot() {
     const chat = getChat();
     const completeBranchPath = getCompleteActivePath(chat);
-    const pathIds = completeBranchPath ?? chat.map(getMessagePathId);
-    const messages = getSnapshotMessages(chat);
-    messages.forEach((message, index) => { message.id = pathIds[index]; });
+    const messages = getSnapshotMessages(chat, completeBranchPath);
+    const pathIds = completeBranchPath ?? messages.map(message => message.id);
     const state = readState();
     const matching = state.records.slice().reverse()
         .filter((record) => !record.archived && isPrefix(getRecordCoveragePath(record), pathIds))
@@ -800,10 +802,9 @@ function setInputValue(selector, value) {
     if (document.activeElement !== input) input.value = String(value ?? '');
 }
 
-function render() {
+function render(snapshot = getSnapshot()) {
     if (!panel) return;
     captureDraft();
-    const snapshot = getSnapshot();
     renderReasoning(snapshot);
     const status = panel.querySelector('.stplus-chat-history-status');
     const summaryBox = panel.querySelector('.stplus-chat-history-summary');
@@ -1118,25 +1119,35 @@ export function initialize(stContext, stSettings) {
     refresh();
 }
 
+export function refreshToolbar() {
+    if (settings?.chatHistoryEnabled !== false) installButton();
+}
+
 export function refresh() {
     createWindow();
+    let current;
+    const read = () => current ??= getSnapshot();
     if (actionInProgress && generation) {
-        const snapshot = getSnapshot();
+        const snapshot = read();
         if (snapshotScope(snapshot) !== generation.scope || snapshot.firstMessage !== generation.firstMessage || settings?.chatHistoryEnabled === false) {
             generation.controller.abort();
         }
     }
-    injectCurrentSummary();
+    applyCurrentSummary(undefined, read);
     if (settings?.chatHistoryEnabled === false) {
         panel.classList.remove('stplus-chat-history-window-open');
         document.getElementById(MODULE_BUTTON_ID)?.remove();
         return;
     }
     installButton();
-    render();
+    if (panel.classList.contains('stplus-chat-history-window-open')) render(read());
 }
 
 function injectCurrentSummary(chat) {
+    applyCurrentSummary(chat, getSnapshot);
+}
+
+function applyCurrentSummary(chat, read) {
     // Remove old-version synthetic prompt rows, if the caller reused a prompt.
     if (Array.isArray(chat)) for (let index = chat.length - 1; index >= 0; index--) {
         if (chat[index]?.extra?.[INJECTION_MARKER] === true) chat.splice(index, 1);
@@ -1151,7 +1162,7 @@ function injectCurrentSummary(chat) {
         setPrompt('');
         return;
     }
-    const snapshot = getSnapshot();
+    const snapshot = read();
     const record = snapshot.record;
     const accepted = record?.allowStale === true && record.acceptedScope === snapshotScope(snapshot)
         && record.acceptedFingerprints?.every((value, index) => value === snapshot.messages[index]?.fingerprint);

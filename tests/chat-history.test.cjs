@@ -4,6 +4,15 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
+test('refresh shares one snapshot and skips closed panel rendering without skipping injection', () => {
+    const { sandbox } = fixture();
+    vm.runInContext('createWindow = installButton = () => {}; let reads = 0, paints = 0, injections = 0, visible = false; panel.classList = {contains: () => visible}; const originalRead = getSnapshot; getSnapshot = () => { reads++; return originalRead(); }; render = () => paints++; const originalApply = applyCurrentSummary; applyCurrentSummary = (...args) => { injections++; originalApply(...args); };', sandbox);
+    const counts = () => Array.from(vm.runInContext('refresh(); [reads, paints, injections]', sandbox));
+    assert.deepEqual(counts(), [1, 0, 1]);
+    vm.runInContext('visible = true', sandbox);
+    assert.deepEqual(counts(), [2, 1, 2]);
+});
+
 function fixture(promptManager = null) {
     class Element { constructor() { this.value = ''; this.disabled = false; this.hidden = false; } }
     const nodes = new Map();

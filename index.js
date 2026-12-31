@@ -14,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-    const MODULE_CACHE_VERSION = '0.5.306';
+    const MODULE_CACHE_VERSION = '0.5.307';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -125,7 +125,7 @@
                 // mutations such as MovingUI z-index changes.
                 settingsPanel.refresh();
                 chatVisibleEdit.refresh();
-                chatHistory.refresh();
+                chatHistory.refreshToolbar();
                 characterDescriptionTags.refresh();
                 characterInstructions.refresh();
                 refreshWindows();
@@ -191,7 +191,7 @@
                     if (record.type !== 'attributes') counts.push(record);
                     if (record.type === 'childList') children.push(record);
                     if (!allowScan || needsScan || record.type === 'characterData' || !isRelevantMutation(record)) continue;
-                    if (record.attributeName !== 'style' || !record.target.matches('[data-dragged], .draggable, .ui-dialog')) {
+                    if (record.type !== 'attributes' || record.target === document.body) {
                         needsScan = true;
                     } else {
                         windowsOnly = true;
@@ -210,6 +210,7 @@
                 subtree: true,
             });
             runtime.refresh = () => {
+                chatHistory.refresh();
                 greetingTagsApi.refresh();
                 personaCombination.refresh();
                 chatCounts.refresh();

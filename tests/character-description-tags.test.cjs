@@ -13,6 +13,15 @@ function loadApi() {
     return sandbox.api;
 }
 
+test('compiled ranges follow the current card order and support repeated endpoints', () => {
+    const { findActiveTags } = loadApi();
+    const a = ['Stage 1', 'Stage 2', 'Stage 3'];
+    assert.deepEqual([...findActiveTags('Stage 1-Stage 1-3', a)], a);
+    assert.deepEqual([...findActiveTags('Stage 1-3', [a[0], a[2], a[1]])], [a[0], a[2]]);
+    assert.deepEqual([...findActiveTags('Stage 1-3', ['Stage 1', 'Rank 2', 'Rank 3'])], ['Stage 1']);
+    assert.deepEqual([...findActiveTags('Stage 1+', a)], a);
+});
+
 const description = [
     'Permanent character information.',
     '',

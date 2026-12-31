@@ -107,40 +107,51 @@ function getLatestBotMessageText(promptChat = []) {
     return latestBotMessage?.mes ?? '';
 }
 
+// Keep only the current ordered tag definition. Never cache message content.
+let tagMatchers = [];
+function compileTagMatchers(tags) {
+    if (tagMatchers.length === tags.length && tags.every((tag, i) => tagMatchers[i].tag === tag)) return tagMatchers;
+    const boundary = '(?=$|[^\\p{L}\\p{N}_])';
+    tagMatchers = tags.map(tag => {
+        const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const prefix = '(^|[^\\p{L}\\p{N}_])' + escaped;
+        const number = tag.match(/^(.*?)(\d+)\s*$/u);
+        return {
+            tag,
+            exact: new RegExp(prefix + boundary, 'iu'),
+            plus: new RegExp(prefix + '\\s*\\+' + boundary, 'iu'),
+            range: new RegExp(prefix + '(?=(\\s*-\\s*))', 'giu'),
+            end: new RegExp('^' + escaped + boundary, 'iu'),
+            family: number?.[1].trim().toLocaleLowerCase(),
+            shortEnd: number && new RegExp('^' + number[2] + boundary, 'iu'),
+        };
+    });
+    return tagMatchers;
+}
+
 export function findActiveTags(message, tags) {
     const source = String(message ?? '');
-    const definedTags = normalizeTags(tags);
+    const defined = compileTagMatchers(normalizeTags(tags));
     const active = new Set();
-    for (const tag of definedTags) {
-        // Tags may appear in normal prose or in a generated comment block.
-        // Bound the match so a shorter tag ("Stage 1") cannot match the start
-        // of another defined state ("Stage 10").
-        const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const pattern = new RegExp(`(^|[^\\p{L}\\p{N}_])${escapedTag}(?=$|[^\\p{L}\\p{N}_])`, 'iu');
-        if (pattern.test(source)) active.add(tag);
+    for (const entry of defined) {
+        if (entry.exact.test(source)) active.add(entry.tag);
     }
-    for (const [startIndex, startTag] of definedTags.entries()) {
-        const escapedStart = startTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const prefix = `(^|[^\\p{L}\\p{N}_])${escapedStart}\\s*`;
-        if (new RegExp(`${prefix}\\+(?=$|[^\\p{L}\\p{N}_])`, 'iu').test(source)) {
-            definedTags.slice(startIndex).forEach((tag) => active.add(tag));
-        }
-        for (let endIndex = startIndex + 1; endIndex < definedTags.length; endIndex++) {
-            const endTag = definedTags[endIndex];
-            const candidates = [endTag];
-            const startNumber = startTag.match(/^(.*?)(\d+)\s*$/u);
-            const endNumber = endTag.match(/^(.*?)(\d+)\s*$/u);
-            if (startNumber && endNumber && startNumber[1].trim().toLocaleLowerCase() === endNumber[1].trim().toLocaleLowerCase()) {
-                candidates.push(endNumber[2]);
-            }
-            const rangeEnd = candidates
-                .sort((a, b) => b.length - a.length)
-                .map((candidate) => candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-                .join('|');
-            if (new RegExp(`${prefix}-\\s*(?:${rangeEnd})(?=$|[^\\p{L}\\p{N}_])`, 'iu').test(source)) {
-                definedTags.slice(startIndex, endIndex + 1).forEach((tag) => active.add(tag));
+    if (!source.includes('+') && !source.includes('-')) return active;
+    for (const [start, entry] of defined.entries()) {
+        if (!active.has(entry.tag)) continue;
+        let last = start;
+        if (entry.plus.test(source)) last = defined.length - 1;
+        else for (const match of source.matchAll(entry.range)) {
+            const suffix = source.slice(match.index + match[0].length + match[2].length);
+            for (let i = defined.length - 1; i > last; i--) {
+                const end = defined[i];
+                if (end.end.test(suffix) || (entry.family === end.family && end.shortEnd?.test(suffix))) {
+                    last = i;
+                    break;
+                }
             }
         }
+        for (let i = start + 1; i <= last; i++) active.add(defined[i].tag);
     }
     return active;
 }

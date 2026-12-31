@@ -152,6 +152,7 @@ function createButton(label, title, onClick) {
 }
 
 function renderList(force = false) {
+    if (!isOpen()) return;
     const list = panel?.querySelector(`#${WINDOW_LIST_ID}`);
     if (!(list instanceof HTMLElement)) return;
 
@@ -262,14 +263,13 @@ function isOpen() {
 export function initialize(stContext) {
     context = stContext;
     createWindow();
-    renderList(true);
 }
 
 export function refresh() {
     createWindow();
-    if (isOpen()) bindObserver();
-    else unbindObserver();
-    renderList();
+    if (!isOpen()) return unbindObserver();
+    bindObserver();
+    scheduleRefresh();
 }
 
 export function open() {
