@@ -4,6 +4,8 @@ let context;
 let settings;
 let queued = false;
 let initialized = false;
+let bindings;
+let dirty = false;
 const saves = new Map();
 const models = new WeakMap();
 const greetingFilters = new WeakMap();
@@ -77,11 +79,13 @@ function persist(char, data) {
     char.data ??= {};
     char.data.extensions ??= {};
     char.data.extensions[FIELD] = data;
-    const pending = saves.get(char.avatar) ?? { chain: Promise.resolve() };
+    const key = char.avatar;
+    const pending = saves.get(key) ?? { chain: Promise.resolve() };
     clearTimeout(pending.timer);
     pending.timer = setTimeout(() => {
+        pending.timer = null;
         const snapshot = JSON.parse(JSON.stringify(char.data.extensions[FIELD]));
-        pending.chain = pending.chain.catch(() => {}).then(async () => {
+        const write = pending.chain.catch(() => {}).then(async () => {
             const ctx = live();
             const id = ctx.characters?.findIndex(item => item.avatar === char.avatar);
             if (id >= 0 && ctx.writeExtensionField) await ctx.writeExtensionField(id, FIELD, snapshot);
@@ -89,8 +93,12 @@ function persist(char, data) {
             console.error('[SillyTavernPlus] Could not save greeting tags', error);
             globalThis.toastr?.error('Could not save greeting tags. Please try again.');
         });
+        pending.chain = write;
+        void write.then(() => {
+            if (pending.timer === null && pending.chain === write && saves.get(key) === pending) saves.delete(key);
+        });
     }, 200);
-    saves.set(char.avatar, pending);
+    saves.set(key, pending);
 }
 function model(char) {
     const current = texts(char);
@@ -372,11 +380,20 @@ function refreshTree(data) {
 }
 function refresh() {
     queued = false;
+    dirty = false;
     if (settings?.greetingTagsEnabled === false) {
+        bindings?.abort();
+        bindings = null;
+        document.querySelectorAll('.stplus-greeting-filter-hidden').forEach(node => node.classList.remove('stplus-greeting-filter-hidden'));
         document.querySelectorAll(`[${OWNED}]`).forEach(node => node.remove());
         document.querySelectorAll('.stplus-greeting-tag-match').forEach(node => node.classList.remove('stplus-greeting-tag-match'));
         return;
     }
+    if (!bindings) {
+        bindings = new AbortController();
+        bind(bindings.signal);
+    }
+    if (document.hidden) { dirty = true; return; }
     const char = character();
     if (!char) return;
     try {
@@ -386,7 +403,12 @@ function refresh() {
         refreshTree(data);
     } catch (error) { console.error('[SillyTavernPlus] Greeting tags refresh failed', error); }
 }
-function queue() { if (!queued) { queued = true; setTimeout(refresh, 0); } }
+function queue() {
+    if (queued || settings?.greetingTagsEnabled === false) return;
+    if (document.hidden) { dirty = true; return; }
+    queued = true;
+    setTimeout(refresh, 0);
+}
 function edit(control, change) {
     const char = character();
     if (!char) return;
@@ -397,7 +419,8 @@ function edit(control, change) {
     persist(char, data);
     queue();
 }
-function bind() {
+function bind(signal) {
+    document.addEventListener('visibilitychange', () => { if (dirty && !document.hidden) queue(); }, { signal });
     // Capture at window so native dialog hotkeys/MovingUI cannot eat spaces,
     // Enter, focus, or text-selection gestures on dynamically inserted controls.
     for (const type of ['pointerdown', 'mousedown', 'click', 'dblclick', 'keydown', 'keyup', 'paste', 'copy']) {
@@ -464,49 +487,48 @@ function bind() {
                     event.clipboardData.setData('text/plain', selected.map(node => node.textContent).join('\n'));
                 }
             }
-        }, true);
+        }, { capture: true, signal });
     }
     document.addEventListener('input', event => {
         if (event.target.matches('.alternate_greeting_text, #firstmessage_textarea, .stplus-branching-search')) queue();
-    });
+    }, { signal });
+}
+function handleMutations(mutations) {
+    if (!bindings || queued || dirty) return;
     const surfaces = '.alternate_grettings, .swipe_picker_popup, #stplus-branching-chats-window';
     const relevant = surfaces + ', .mes[mesid="0"] .ch_name';
-    const observer = new MutationObserver(mutations => {
-        if (queued || settings?.greetingTagsEnabled === false) return;
-        for (const { target, addedNodes, removedNodes } of mutations) {
-            if (removedNodes.length && target.matches?.('.alternate_greetings_list')) {
+    for (const { target, addedNodes, removedNodes } of mutations) {
+        if (removedNodes.length && target.matches?.('.alternate_greetings_list')) {
+            queue();
+            return;
+        }
+        if (!addedNodes.length || target.closest?.(`[${OWNED}]`)) continue;
+        const message = target.closest?.('.mes');
+        if (message && message.getAttribute('mesid') !== '0') continue;
+        for (const node of addedNodes) {
+            if (node.nodeType !== 1 || node.hasAttribute(OWNED)) continue;
+            if (target.closest?.(surfaces) || node.matches(relevant) || node.querySelector(relevant)) {
                 queue();
                 return;
             }
-            if (!addedNodes.length || target.closest?.(`[${OWNED}]`)) continue;
-            const message = target.closest?.('.mes');
-            if (message && message.getAttribute('mesid') !== '0') continue;
-            for (const node of addedNodes) {
-                if (node.nodeType !== 1 || node.hasAttribute(OWNED)) continue;
-                if (target.closest?.(surfaces) || node.matches(relevant) || node.querySelector(relevant)) {
-                    queue();
-                    return;
-                }
-            }
         }
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
+    }
 }
 export default {
+    handleMutations,
     initialize(nextContext, nextSettings) {
         context = nextContext;
         settings = nextSettings;
         if (!initialized) {
             initialized = true;
-            bind();
             const ctx = live();
             for (const name of ['CHAT_CHANGED', 'CHAT_CREATED', 'CHAT_LOADED', 'MESSAGE_SWIPED', 'MESSAGE_RECEIVED', 'MESSAGE_UPDATED', 'GENERATION_ENDED', 'CHARACTER_EDITED']) {
                 if (ctx.event_types?.[name]) ctx.eventSource?.on(ctx.event_types[name], queue);
             }
         }
-        queue();
+        refresh();
     },
-    refresh: queue,
-    onSettingsChanged(nextSettings) { settings = nextSettings; queue(); },
+    refresh,
+    onSettingsChanged(nextSettings) { settings = nextSettings; refresh(); },
     fingerprint,
 };

@@ -6,6 +6,30 @@ const source = fs.readFileSync(require('node:path').join(__dirname, '../modules/
 const pure = source.slice(source.indexOf('export function fingerprint'), source.indexOf('function live()')).replaceAll('export function', 'function');
 const api = vm.runInNewContext(`${pure}; ({fingerprint, normalizeTags, reconcileGreetings})`);
 const plain = value => JSON.parse(JSON.stringify(value));
+test('greeting save cleanup retains queued writes and releases idle characters', async () => {
+    const char = { avatar: 'one' };
+    const writes = [];
+    let resolveFirst, fire;
+    const first = new Promise(resolve => { resolveFirst = resolve; });
+    const ctx = { characters: [char], writeExtensionField(_, __, data) {
+        writes.push(data.version);
+        if (writes.length === 1) return first;
+    } };
+    const saves = new Map();
+    const persist = vm.runInNewContext(source.slice(source.indexOf('function persist('), source.indexOf('function model(')) + 'persist',
+        { saves, live: () => ctx, FIELD: 'tags', clearTimeout() {}, setTimeout(fn) { fire = fn; return 1; } });
+    persist(char, { version: 1 });
+    fire();
+    await new Promise(setImmediate);
+    persist(char, { version: 2 });
+    resolveFirst();
+    await new Promise(setImmediate);
+    assert.equal(saves.size, 1);
+    fire();
+    await new Promise(setImmediate);
+    assert.deepEqual(writes, [1, 2]);
+    assert.equal(saves.size, 0);
+});
 test('identical greeting texts can have distinct tags in the same chat', () => {
     const recordSource = source.slice(source.indexOf('function recordFor('), source.indexOf('function tagsFor('));
     const scope = vm.runInNewContext(`${pure}; const FIELD='tags'; const ctx={chatMetadata:{}}; function live(){return ctx;} ${recordSource}; ({reconcileGreetings,recordFor})`);

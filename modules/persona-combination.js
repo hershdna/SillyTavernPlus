@@ -271,7 +271,7 @@ function removeDecorations() {
 }
 
 function scheduleRefresh() {
-    if (refreshScheduled) return;
+    if (refreshScheduled || !isEnabled()) return;
     refreshScheduled = true;
     const run = () => {
         refreshScheduled = false;
@@ -312,6 +312,11 @@ function registerLifecycleEvents() {
 export function initialize(stContext, stSettings) {
     context = stContext;
     settings = stSettings;
+    registerLifecycleEvents();
+    refresh();
+}
+
+function observePersonaPanel() {
     if (!personaObserver && document.body) {
         personaObserver = new MutationObserver((mutations) => {
             const personaMutation = mutations.some((mutation) => {
@@ -334,17 +339,18 @@ export function initialize(stContext, stSettings) {
             subtree: true,
         });
     }
-    registerLifecycleEvents();
-    refresh();
 }
 
 export function refresh() {
     if (!settings) return;
     if (!isEnabled()) {
+        personaObserver?.disconnect();
+        personaObserver = null;
         removeDecorations();
         if (!applying) clearCombinationPrompt();
         return;
     }
+    observePersonaPanel();
     decoratePersonaList();
     const ids = getOrderedSelectedIds();
     if (ids.length && !applying) void applySelection(ids);

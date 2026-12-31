@@ -14,7 +14,7 @@
         : new URL('./', window.location.href);
     // Use a changing query parameter so reloaded extensions receive the
     // current module source instead of a stale ESM cache entry.
-    const MODULE_CACHE_VERSION = '0.5.301';
+    const MODULE_CACHE_VERSION = '0.5.302';
     const loadModule = (name) => {
         const moduleUrl = new URL('modules/' + name + '.js?v=' + MODULE_CACHE_VERSION, extensionRoot);
         return import(moduleUrl);
@@ -108,10 +108,13 @@
             });
 
             let scanScheduled = false;
+            let fullScan = true;
             const scan = () => {
                 scanScheduled = false;
+                const includeFeatures = fullScan;
+                fullScan = false;
+                if (!includeFeatures) return refreshWindows();
                 greetingMods.refresh();
-                greetingTagsApi.refresh();
                 lorebookMods.refresh();
                 chatLorebooks.refresh();
                 // Branching chats owns its own chat lifecycle and graph
@@ -120,16 +123,18 @@
                 settingsPanel.refresh();
                 chatVisibleEdit.refresh();
                 chatHistory.refresh();
-                personaCombination.refresh();
                 characterDescriptionTags.refresh();
                 characterInstructions.refresh();
-                chatCounts.refresh();
+                refreshWindows();
+            };
+            const refreshWindows = () => {
                 movingUiResize.refresh();
                 movingUiDrag.refresh();
                 movingUiFront.refresh();
                 movingUiWindowManager.refresh();
             };
-            const scheduleScan = () => {
+            const scheduleScan = (windowsOnly = false) => {
+                if (!windowsOnly) fullScan = true;
                 if (scanScheduled) return;
                 scanScheduled = true;
                 if (typeof requestAnimationFrame === 'function') requestAnimationFrame(scan);
@@ -165,15 +170,37 @@
             // generic UI scans intentionally leave its selection state alone.
             branchingChats.refresh();
             const observer = new MutationObserver((mutations) => {
-                if (mutations.some(isRelevantMutation)) scheduleScan();
+                const counts = [];
+                const children = [];
+                let windowsOnly = false;
+                let needsScan = false;
+                for (const record of mutations) {
+                    if (record.type !== 'attributes') counts.push(record);
+                    if (record.type === 'childList') children.push(record);
+                    if (needsScan || record.type === 'characterData' || !isRelevantMutation(record)) continue;
+                    if (record.attributeName !== 'style' || !record.target.matches('[data-dragged], .draggable, .ui-dialog')) {
+                        needsScan = true;
+                    } else {
+                        windowsOnly = true;
+                    }
+                }
+                if (needsScan || windowsOnly) scheduleScan(!needsScan);
+                if (children.length) greetingTagsApi.handleMutations(children);
+                if (counts.length) chatCounts.handleMutations(counts);
             });
             observer.observe(document.body, {
                 attributes: true,
                 attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'data-dragged'],
+                characterData: true,
                 childList: true,
                 subtree: true,
             });
-            runtime.refresh = scheduleScan;
+            runtime.refresh = () => {
+                greetingTagsApi.refresh();
+                personaCombination.refresh();
+                chatCounts.refresh();
+                scheduleScan();
+            };
             runtime.initialized = true;
             runtime.initializing = false;
         } catch (error) {

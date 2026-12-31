@@ -243,8 +243,8 @@ function flushQueuedDomWork() {
   queuedGalleryRoots.clear();
   queuedViewers.clear();
   if (galleries.length) applyGalleryTitle();
-  galleries.forEach(wireGallery);
-  viewers.forEach(wireViewer);
+  galleries.filter(root => root.isConnected).forEach(wireGallery);
+  viewers.filter(root => root.isConnected).forEach(wireViewer);
 }
 
 function scheduleQueuedDomWork() {

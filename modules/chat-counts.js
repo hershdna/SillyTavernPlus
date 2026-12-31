@@ -11,6 +11,7 @@ let recentRefreshTimer = null;
 let recentRefreshInFlight = null;
 let recentRefreshQueued = false;
 let initialized = false;
+let pendingRefresh = false;
 
 export function nonGreetingCount(messageCount) {
     const count = Number(messageCount);
@@ -98,6 +99,7 @@ function updateCount(element) {
 }
 
 export function refresh(root = document) {
+    if (document.hidden) { pendingRefresh = true; return; }
     const selector = SELECTORS.join(', ');
     root.querySelectorAll(selector).forEach(updateCount);
 }
@@ -112,6 +114,7 @@ async function getNativeRequestHeaders() {
 }
 
 async function refreshRecentTreeCounts() {
+    if (document.hidden) { pendingRefresh = true; return; }
     if (!document.querySelector('.recentChat')) return;
     if (recentRefreshInFlight) {
         recentRefreshQueued = true;
@@ -194,24 +197,31 @@ export function initialize() {
     refresh();
     scheduleRecentTreeRefresh();
     window.addEventListener('stplus:chat-tree-updated', handleTreeUpdate);
-    const observer = new MutationObserver((mutations) => {
-        const chat = document.getElementById('chat');
-        if (chat) mutations = mutations.filter(record => !chat.contains(record.target));
-        if (!mutations.length) return;
-        const counters = new Set();
-        const selector = SELECTORS.join(', ');
-        for (const { target, addedNodes } of mutations) {
-            const parent = target.nodeType === 1 ? target : target.parentElement;
-            const counter = parent?.closest(selector);
-            if (counter) counters.add(counter);
-            for (const node of addedNodes) {
-                if (node.nodeType !== 1 || !node.isConnected) continue;
-                if (node.matches(selector)) counters.add(node);
-                node.querySelectorAll(selector).forEach(item => counters.add(item));
-            }
-        }
-        counters.forEach(item => { if (item.isConnected) updateCount(item); });
-        if (shouldRefreshRecentTreeCounts(mutations)) scheduleRecentTreeRefresh();
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden || !pendingRefresh) return;
+        pendingRefresh = false;
+        refresh();
+        scheduleRecentTreeRefresh();
     });
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+}
+
+export function handleMutations(mutations) {
+    if (document.hidden) { pendingRefresh = true; return; }
+    const chat = document.getElementById('chat');
+    if (chat) mutations = mutations.filter(record => !chat.contains(record.target));
+    if (!mutations.length) return;
+    const counters = new Set();
+    const selector = SELECTORS.join(', ');
+    for (const { target, addedNodes } of mutations) {
+        const parent = target.nodeType === 1 ? target : target.parentElement;
+        const counter = parent?.closest(selector);
+        if (counter) counters.add(counter);
+        for (const node of addedNodes) {
+            if (node.nodeType !== 1 || !node.isConnected) continue;
+            if (node.matches(selector)) counters.add(node);
+            node.querySelectorAll(selector).forEach(item => counters.add(item));
+        }
+    }
+    counters.forEach(item => { if (item.isConnected) updateCount(item); });
+    if (shouldRefreshRecentTreeCounts(mutations)) scheduleRecentTreeRefresh();
 }

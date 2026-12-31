@@ -99,6 +99,7 @@ function scheduleGraphSync(force = true, delay = 0) {
 }
 
 function armChatStateWatcher(duration = 2500) {
+    if (!settings?.branchingChatsEnabled) return;
     startChatStateWatcher();
     window.clearTimeout(chatStateWatcherStopTimer);
     // The DOM/lifecycle listeners are the normal source of truth. Keep the
@@ -3442,6 +3443,7 @@ function bindEvents() {
     const eventSources = [...new Set([context?.eventSource, liveContext?.eventSource]
         .filter((value) => value && typeof value.on === 'function'))];
     const scheduleSync = (delay = SYNC_DELAY) => {
+        if (!settings?.branchingChatsEnabled) return;
         armChatStateWatcher();
         scheduleGraphSync(true, delay);
     };
@@ -3781,15 +3783,22 @@ export function initialize(stContext, stSettings) {
     createWindow();
     bindEvents();
     armChatStateWatcher(5000);
-    startChatDomWatcher();
+    if (settings?.branchingChatsEnabled) startChatDomWatcher();
 }
 
 export function refresh() {
     if (!settings?.branchingChatsEnabled) {
+        chatDomWatcher?.disconnect();
+        chatDomWatcher = null;
+        window.clearTimeout(chatDomSyncTimer);
+        window.clearTimeout(chatStateWatcherStopTimer);
+        window.clearTimeout(chatStateWatcher?.timer);
+        chatStateWatcher = null;
         closeWindow();
         document.getElementById(MODULE_BUTTON_ID)?.remove();
         return;
     }
+    startChatDomWatcher();
     if (!getChatKey()) {
         chatLoadPending = false;
         closeWindow();
