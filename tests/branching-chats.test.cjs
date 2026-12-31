@@ -195,6 +195,10 @@ test('live swipe slot overrides a stale active-path selection', () => {
     ] });
 
     assert.equal(api.getActiveChatNode(1).id, 'first');
+    const groups = new Map([[JSON.stringify(['parent', 1, 'assistant']), [first, second]]]);
+    assert.equal(api.getActiveChatNode(1, undefined, groups).id, 'first');
+    groups.get(JSON.stringify(['parent', 1, 'assistant'])).push({ ...first, id: 'duplicate' });
+    assert.equal(api.getActiveChatNode(1, undefined, groups).id, 'second');
 });
 
 test('a stale embedded swipe ID cannot migrate another variant into its slot', () => {

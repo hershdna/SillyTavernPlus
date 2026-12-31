@@ -1800,10 +1800,13 @@ function findNodeByKey(key) {
     return Object.values(graph?.nodes ?? {}).find((node) => node.key === key) ?? null;
 }
 
-function findNodeByStructuralSlot(parentId, sourceIndex, swipeIndex, message) {
+function findNodeByStructuralSlot(parentId, sourceIndex, swipeIndex, message, groups) {
     const normalizedParentId = parentId ?? null;
     const role = getNodeRole(message);
-    const candidates = Object.values(graph?.nodes ?? {}).filter((node) =>
+    const pool = groups
+        ? groups.get(siblingKey({ parentId: normalizedParentId, sourceIndex, role })) ?? []
+        : Object.values(graph?.nodes ?? {});
+    const candidates = pool.filter((node) =>
         node.parentId === normalizedParentId
         && node.sourceIndex === sourceIndex
         && node.swipeIndex === swipeIndex
@@ -2661,7 +2664,7 @@ function getCurrentNodeId() {
     return graph?.activePath?.at(-1) ?? null;
 }
 
-function getActiveChatNode(messageIndex, message = getChat()[messageIndex]) {
+function getActiveChatNode(messageIndex, message = getChat()[messageIndex], groups) {
     const swipeIndex = getActiveSwipeIndex(message);
     const nodeId = getMessageNodeId(message, swipeIndex);
     if (nodeId && graph?.nodes?.[nodeId]) return graph.nodes[nodeId];
@@ -2671,7 +2674,7 @@ function getActiveChatNode(messageIndex, message = getChat()[messageIndex]) {
     // over that live slot: doing so could update the old node with the new
     // text, then make the next arrow appear to skip swipes.
     const parentId = messageIndex > 0 ? graph?.activePath?.[messageIndex - 1] ?? null : null;
-    const structuralNode = findNodeByStructuralSlot(parentId, messageIndex, swipeIndex, message);
+    const structuralNode = findNodeByStructuralSlot(parentId, messageIndex, swipeIndex, message, groups);
     if (structuralNode) return structuralNode;
 
     const activePathNodeId = graph?.activePath?.[messageIndex];
@@ -2806,6 +2809,13 @@ function hasUsableNativeSwipeControls(messageElement) {
     });
 }
 
+function updateSwipeButton(button, nodeId, disabled, title) {
+    if (button.dataset.nodeId !== nodeId) button.dataset.nodeId = nodeId;
+    if (button.disabled !== disabled) button.disabled = disabled;
+    if (button.title !== title) button.title = title;
+    if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
+}
+
 function refreshMessageSwipeControls() {
     const chatElement = document.querySelector('#chat');
     const chat = getChat();
@@ -2842,7 +2852,7 @@ function refreshMessageSwipeControls() {
             return;
         }
 
-        const node = getActiveChatNode(messageIndex, chat[messageIndex]);
+        const node = getActiveChatNode(messageIndex, chat[messageIndex], siblingGroups);
         if (!node) {
             controls?.remove();
             return;
@@ -2875,22 +2885,17 @@ function refreshMessageSwipeControls() {
         const counter = controls.querySelector('.stplus-branch-swipe-counter');
         const right = controls.querySelector('.stplus-branch-swipe-right');
         if (left instanceof HTMLButtonElement) {
-            left.dataset.nodeId = node.id;
-            left.disabled = !hasPrevious;
-            left.title = siblings.length > 1 ? 'Previous swipe at this depth' : 'No previous swipe at this depth';
-            left.setAttribute('aria-label', left.title);
+            updateSwipeButton(left, node.id, !hasPrevious, hasPrevious ? 'Previous swipe at this depth' : 'No previous swipe at this depth');
         }
         const count = `${index + 1}/${Math.max(1, siblings.length)}`;
         if (counter && counter.textContent !== count) counter.textContent = count;
         if (right instanceof HTMLButtonElement) {
-            right.dataset.nodeId = node.id;
-            right.disabled = !canGoRight;
-            right.title = node.role !== 'user' && !branchGenerationAvailable
+            const title = node.role !== 'user' && !branchGenerationAvailable
                 ? 'Connect an API to generate a new swipe'
                 : siblings.length > 1
                     ? (index < siblings.length - 1 ? 'Next swipe at this depth' : node.role === 'user' ? 'Cycle to first swipe at this depth' : 'Generate a new swipe at this depth')
                     : node.role === 'user' ? 'No alternate swipe at this depth' : 'Generate a new swipe at this depth';
-            right.setAttribute('aria-label', right.title);
+            updateSwipeButton(right, node.id, !canGoRight, title);
         }
     });
 
