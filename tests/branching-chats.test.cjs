@@ -689,6 +689,98 @@ test('metadata-backed empty native swipes remain navigable without reviving plac
     assert.equal(api.isRepresentableVariant(message, 2, 'visible'), true);
 });
 
+function persistenceFixture() {
+    const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8')
+        .replace(/export\s*\{[\s\S]*?\};\s*$/m, '').replace(/^export /gm, '');
+    const writes = [], uploads = [], saves = [], timers = new Map();
+    const live = {
+        chatId: 'a', chatMetadata: { integrity: 'one' },
+        chat: [{ mes: 'edited 🌳', swipes: ['edited 🌳', 'other'] }],
+        saveChat() { saves.push(structuredClone(live.chatMetadata)); },
+    };
+    const tree = { nodes: {}, activePath: ['n0'] };
+    live.chat[0].swipes.forEach((content, swipeIndex) => {
+        const id = 'n' + swipeIndex;
+        tree.nodes[id] = { id, parentId: null, role: 'assistant', sourceIndex: 0, swipeIndex, content, message: live.chat[0] };
+    });
+    const sandbox = {
+        live, tree, structuredClone, TextEncoder, btoa, console,
+        window: {
+            setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+            clearTimeout(fn) { timers.delete(fn); },
+            localStorage: { setItem(key, data) { writes.push(data); } },
+        },
+        fetch: async (_, req) => {
+            uploads.push(Buffer.from(JSON.parse(req.body).data, 'base64').toString());
+            return { ok: true, json: async () => ({ path: '/user/files/test.json' }) };
+        },
+    };
+    const api = vm.runInNewContext(source + `
+        context = live; graph = tree; settings = { branchingChatsEnabled: true };
+        getNativeRequestHeaders = async () => ({});
+        ({ schedulePersist, writeStoredGraph, done: () => persistQueue, hydrateGraph,
+           settle: (notify) => {
+               scheduleGraphSync = notify;
+               canInteractWithSwipeControls = () => true;
+               lastEndpointSnapshot = endpointSnapshot(live.chat);
+               scheduleSettledSwipeControlRefresh();
+           } })
+    `, sandbox);
+    const fire = () => {
+        for (const fn of [...timers.keys()]) { timers.delete(fn); fn(); }
+        return api.done();
+    };
+    return { api, live, tree, sandbox, writes, uploads, saves, fire };
+}
+
+test('one recovery write feeds sidecar upload and leaves the compact chat index intact', async () => {
+    const f = persistenceFixture();
+    f.api.schedulePersist();
+    assert.equal(f.writes.length, 1);
+    await f.fire();
+    assert.deepEqual(f.uploads, f.writes);
+    assert.equal(f.writes.length, 1);
+    const index = f.saves[0].stplusBranchingChats;
+    assert.equal(index.sidecar.path, '/user/files/test.json');
+    assert.equal(index.turnRecords, undefined);
+    const recovered = f.api.hydrateGraph(JSON.parse(f.writes[0]));
+    assert.deepEqual(Array.from(recovered.nodes.n0.message.swipes), ['edited 🌳', 'other']);
+});
+
+test('jump before upload uses the new path and a switched chat cannot inherit a pending save', async () => {
+    const f = persistenceFixture();
+    f.api.schedulePersist();
+    f.tree.activePath = ['n1'];
+    f.api.writeStoredGraph();
+    await f.fire();
+    assert.deepEqual(JSON.parse(f.uploads[0]).activePath, ['n1']);
+    f.api.schedulePersist();
+    f.live.chatMetadata.integrity = 'other';
+    await f.fire();
+    assert.equal(f.uploads.length, 1);
+    assert.equal(f.saves.length, 1);
+});
+
+test('quota failure leaves the sidecar and chat save available', async () => {
+    const f = persistenceFixture();
+    f.sandbox.window.localStorage.setItem = () => { throw Error('quota'); };
+    f.api.schedulePersist();
+    await f.fire();
+    assert.equal(f.uploads.length, 1);
+    assert.equal(f.saves.length, 1);
+});
+
+test('settlement checks avoid forced rebuilds but catch late reasoning', async () => {
+    const f = persistenceFixture();
+    const flags = [];
+    f.api.settle(force => {
+        flags.push(force);
+        if (flags.length === 4) f.live.chat[0].extra = { reasoning: 'late' };
+    });
+    await f.fire();
+    assert.deepEqual(flags, [false, false, false, false, true]);
+});
+
 test('sidecar compaction stores each swipe set once and removes message snapshots from nodes', () => {
     const api = loadApi();
     const swipes = ['first', 'second', 'third'];

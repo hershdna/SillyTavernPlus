@@ -20,6 +20,7 @@ let panel = null;
 let graph = null;
 let loadedChatKey = null;
 let lastChatSignature = '';
+let lastEndpointSnapshot;
 let selectedNodeId = null;
 let syncTimer = null;
 let syncFrame = 0;
@@ -38,6 +39,7 @@ let loadedChatRawKey = null;
 let reopenAfterChatLoad = false;
 let jumpInProgress = false;
 let persistRevision = 0;
+let graphWriteSequence = 0;
 let persistQueue = Promise.resolve();
 let chatStateWatcher = null;
 let chatStateWatcherStopTimer = null;
@@ -417,6 +419,11 @@ function waitForSwipeUi() {
     if (send) swipeReadyObserver.observe(send, { attributeFilter: ['style', 'class', 'hidden'] });
 }
 
+function endpointSnapshot(chat) {
+    // Late reasoning and swipe metadata can arrive without a text change.
+    try { return JSON.stringify(chat.at(-1)); } catch { return null; }
+}
+
 function scheduleSettledSwipeControlRefresh() {
     // Several SillyTavern/API paths emit GENERATION_ENDED before the final
     // chat-message container is committed. A one-shot refresh can therefore
@@ -424,7 +431,11 @@ function scheduleSettledSwipeControlRefresh() {
     // Reconcile through the short, bounded DOM-settlement window instead.
     settledSwipeControlRefreshTimers.forEach((timer) => window.clearTimeout(timer));
     settledSwipeControlRefreshTimers = [0, SYNC_DELAY, 240, 600, 1200].map((delay) => window.setTimeout(() => {
-        if (canInteractWithSwipeControls()) scheduleGraphSync(true);
+        if (!settings?.branchingChatsEnabled || !canInteractWithSwipeControls()) return;
+        const endpoint = endpointSnapshot(getChat());
+        // A normal sync still checks every swipe and pending deletions and
+        // restores controls on replaced rows. Force only for metadata changes.
+        scheduleGraphSync(endpoint === null || endpoint !== lastEndpointSnapshot);
     }, delay));
 }
 
@@ -1155,8 +1166,13 @@ function rebuildTurnRecords(targetGraph) {
             snapshot?.swipes?.length ?? 0,
             ...nodes.map((node) => Number(node.swipeIndex) + 1),
         );
+        const bySlot = new Map();
+        for (const node of nodes) {
+            const slot = Number(node.swipeIndex);
+            if (!bySlot.has(slot)) bySlot.set(slot, node);
+        }
         const variants = Array.from({ length: Math.max(0, count) }, (_, index) => {
-            const matchingNode = nodes.find((node) => Number(node.swipeIndex) === index);
+            const matchingNode = bySlot.get(index);
             const previous = prior.variants[index];
             const text = matchingNode?.content
                 ?? snapshot?.swipes?.[index]
@@ -1296,14 +1312,22 @@ function writeStoredGraph() {
     ensureSidecarDescriptor(graph);
     const recoveryPayload = compactGraph(graph, { includeRecords: true });
     const { turnRecords, ...payload } = recoveryPayload;
+    const sequence = ++graphWriteSequence;
+    let serialized;
     // Keep a browser-local recovery mirror keyed by chat ID + integrity before
     // the asynchronous server save begins. This never crosses chats.
     try {
         const storageKey = getGraphBackupStorageKey();
-        if (storageKey) window.localStorage?.setItem(storageKey, JSON.stringify(recoveryPayload));
+        serialized = JSON.stringify(recoveryPayload);
+        if (storageKey) window.localStorage?.setItem(storageKey, serialized);
     } catch {
         // Private browsing/storage quotas must not prevent normal chat saves.
     }
+    publishGraphIndex(payload);
+    return { sequence, serialized, payload };
+}
+
+function publishGraphIndex(payload) {
     const liveContext = getLiveContext();
     if (typeof liveContext?.updateChatMetadata === 'function') {
         liveContext.updateChatMetadata({ [METADATA_KEY]: payload }, false);
@@ -1333,14 +1357,14 @@ async function getNativeRequestHeaders() {
     }
 }
 
-async function saveGraphSidecar(targetGraph) {
+async function saveGraphSidecar(targetGraph, serialized) {
     if (!targetGraph || !getChatKey()) return false;
     const descriptor = ensureSidecarDescriptor(targetGraph);
-    const payload = compactGraph(targetGraph, { includeRecords: true });
+    if (!serialized) throw new Error('Missing serialized chat tree');
     const response = await fetch('/api/files/upload', {
         method: 'POST',
         headers: { ...await getNativeRequestHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: descriptor.name, data: encodeBase64Utf8(JSON.stringify(payload)) }),
+        body: JSON.stringify({ name: descriptor.name, data: encodeBase64Utf8(serialized) }),
     });
     if (!response.ok) throw new Error(`Sidecar upload failed (${response.status})`);
     let result = null;
@@ -1425,31 +1449,41 @@ async function saveCurrentChat(liveContext = getLiveContext()) {
 }
 
 function schedulePersist() {
-    writeStoredGraph();
-    const chatKeyAtSchedule = getChatKey();
+    let snapshot = writeStoredGraph();
+    if (!snapshot) return;
+    const target = graph;
+    const backupKey = getGraphBackupStorageKey();
     const revision = ++persistRevision;
+    const current = () => revision === persistRevision && target === graph
+        && backupKey && backupKey === getGraphBackupStorageKey();
     window.clearTimeout(persistTimer);
     persistTimer = window.setTimeout(() => {
         // Serialize saves so an older request cannot finish after a newer
         // request and restore an incomplete graph. Also refuse to save if
         // the active chat changed while this revision was queued.
         persistQueue = persistQueue.catch(() => {}).then(async () => {
-            if (revision !== persistRevision
-                || !chatKeyAtSchedule
-                || getChatKey() !== chatKeyAtSchedule
-                || !graph) return;
+            if (!current()) return;
+            // Navigation can synchronously save a new active path without
+            // scheduling another upload. Never send a stale queued path.
+            if (snapshot.sequence !== graphWriteSequence) snapshot = writeStoredGraph();
             // The native chat metadata now contains only the compact graph
             // index. Keep the complete normalized records in a separate,
             // user-scoped sidecar before saving the chat pointer. If the
             // upload is unavailable, the compact metadata/local mirror still
             // preserves the tree and avoids reintroducing the old payload.
             try {
-                await saveGraphSidecar(graph);
+                await saveGraphSidecar(target, snapshot.serialized);
             } catch (error) {
                 console.warn('[SillyTavernPlus] Chat tree sidecar save failed; using compact chat metadata fallback.', error);
             }
-            if (revision !== persistRevision || getChatKey() !== chatKeyAtSchedule || !graph) return;
-            writeStoredGraph();
+            if (!current()) return;
+            if (snapshot.sequence !== graphWriteSequence) {
+                writeStoredGraph();
+            } else {
+                // The uploaded bytes already match the recovery copy. Only
+                // the server-assigned descriptor needs to reach chat metadata.
+                publishGraphIndex({ ...snapshot.payload, sidecar: clone(target.sidecar) });
+            }
             const liveContext = getLiveContext();
             // SillyTavern's metadata save is a full chat save. One serialized
             // save prevents an older snapshot from overwriting this graph.
@@ -2081,6 +2115,7 @@ function syncGraph(force = false) {
     });
     graph.activePath = activePath;
     lastChatSignature = getChatSignature(chat);
+    lastEndpointSnapshot = endpointSnapshot(chat);
     rebuildTurnRecords(graph);
     ensureTurnRecordNodes(graph);
     normalizeGraph(graph);
