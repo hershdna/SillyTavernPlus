@@ -4,6 +4,46 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
+test('tree fallback backs off, wakes on activity and checks once at shutdown', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8');
+    const timers = new Map();
+    const sandbox = {
+        window: {
+            setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+            clearTimeout(fn) { timers.delete(fn); },
+        },
+        settings: { branchingChatsEnabled: true }, panel: null,
+        chatStateWatcher: null, chatStateWatcherStopTimer: null,
+        observedChatState: JSON.stringify(['a', 'a']),
+        loadedChatKey: 'a', loadedChatRawKey: 'a', lastChatSignature: 'original',
+        getChatKey: () => 'a', getChatIdentity: () => 'a',
+        isGenerationInProgress: () => false, getChat: () => sandbox.message,
+        message: 'original', matchesChat: (a, b) => a === b,
+        syncGraph() { sandbox.lastChatSignature = sandbox.message; },
+    };
+    vm.runInNewContext(source.match(/const CHAT_STATE_(?:POLL|IDLE)_INTERVAL = \d+;/g).join('\n')
+        + source.slice(source.indexOf('function armChatStateWatcher('), source.indexOf('function getObjectIdentityToken('))
+        + source.slice(source.indexOf('function startChatStateWatcher('), source.indexOf('function getLiveContext('))
+        + 'startChatStateWatcher();', sandbox);
+    async function fire(ms) {
+        const fn = [...timers.keys()].find(fn => timers.get(fn) === ms);
+        assert.ok(fn, 'expected delay ' + ms);
+        timers.delete(fn);
+        await fn();
+    }
+    for (const ms of [100, 200, 400, 800, 1600, 2000]) await fire(ms);
+    sandbox.armChatStateWatcher();
+    assert.equal(timers.size, 2);
+    sandbox.message = 'edited';
+    await fire(100);
+    assert.equal(sandbox.lastChatSignature, 'edited');
+    await fire(100);
+    sandbox.message = 'late swipe';
+    await fire(2500);
+    assert.equal(sandbox.lastChatSignature, 'late swipe');
+    assert.equal(timers.size, 0);
+});
+
 test('swipe rendering cannot retrigger chat reconciliation, including mixed edits', () => {
     const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8');
     let notify, calls = 0;

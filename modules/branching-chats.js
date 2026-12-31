@@ -10,6 +10,7 @@ const SWIPE_SYNC_DELAY = 500;
 const NATIVE_AUTO_SCROLL_SETTING = 'auto_scroll_chat_to_bottom';
 const PERSIST_DELAY = 350;
 const CHAT_STATE_POLL_INTERVAL = 100;
+const CHAT_STATE_IDLE_INTERVAL = 2000;
 const MIN_TREE_ZOOM = 0.15;
 const MAX_TREE_ZOOM = 3;
 const TREE_NODE_SIZE = 44;
@@ -105,8 +106,9 @@ function armChatStateWatcher(duration = 2500) {
     // a later relevant event simply extends this short recovery window.
     chatStateWatcherStopTimer = window.setTimeout(() => {
         if (panel?.classList.contains('stplus-branching-window-open')) return;
-        window.clearInterval(chatStateWatcher);
+        const pending = chatStateWatcher;
         chatStateWatcher = null;
+        pending?.finish();
     }, duration);
 }
 
@@ -597,7 +599,10 @@ function startChatDomWatcher() {
     chatDomWatcher.observe(document.body, { childList: true, subtree: true, characterData: true });
 }
 function startChatStateWatcher() {
-    if (chatStateWatcher) return;
+    if (chatStateWatcher) {
+        chatStateWatcher.wake();
+        return;
+    }
     // Some chat-browser paths replace the chat and/or metadata without
     // reliably emitting every lifecycle event to third-party extensions.
     // Observe the live state itself. The full message signature is included
@@ -612,7 +617,7 @@ function startChatStateWatcher() {
         const currentChatKey = getChatKey();
         const currentChatIdentity = getChatIdentity();
         const currentChatState = JSON.stringify([currentChatKey, currentChatIdentity]);
-        if (currentChatState === observedChatState && (!currentChatIdentity || matchesChat(getChat(), lastChatSignature))) return;
+        if (currentChatState === observedChatState && (!currentChatIdentity || matchesChat(getChat(), lastChatSignature))) return true;
         observedChatState = currentChatState;
         if (!currentChatIdentity) {
             window.clearTimeout(syncTimer);
@@ -662,7 +667,39 @@ function startChatStateWatcher() {
         // same identity. Force a viewport rebuild for that settled state.
         if (!matchesChat(getChat(), lastChatSignature)) syncGraph(true);
     };
-    chatStateWatcher = window.setInterval(() => { void check(); }, CHAT_STATE_POLL_INTERVAL);
+    // Keep one check in flight. A lifecycle event can shorten a pending
+    // idle delay without postponing an already scheduled fast check.
+    let delay = CHAT_STATE_POLL_INTERVAL;
+    const watcher = {
+        timer: null,
+        finish() {
+            if (watcher.timer === null) return;
+            window.clearTimeout(watcher.timer);
+            // Cover changes arriving between the last backed-off tick and shutdown.
+            void tick();
+        },
+        wake() {
+            if (delay === CHAT_STATE_POLL_INTERVAL) return;
+            delay = CHAT_STATE_POLL_INTERVAL;
+            if (watcher.timer !== null) {
+                window.clearTimeout(watcher.timer);
+                watcher.timer = window.setTimeout(tick, delay);
+            }
+        },
+    };
+    async function tick() {
+        watcher.timer = null;
+        try {
+            const unchanged = await check();
+            delay = unchanged ? Math.min(delay * 2, CHAT_STATE_IDLE_INTERVAL) : CHAT_STATE_POLL_INTERVAL;
+        } catch (error) {
+            console.error('[SillyTavernPlus] Chat Tree reconciliation failed', error);
+            delay = CHAT_STATE_IDLE_INTERVAL;
+        }
+        if (chatStateWatcher === watcher) watcher.timer = window.setTimeout(tick, delay);
+    }
+    chatStateWatcher = watcher;
+    watcher.timer = window.setTimeout(tick, delay);
 }
 
 function getLiveContext() {
