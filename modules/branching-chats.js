@@ -46,6 +46,7 @@ let observedChatState = '';
 let chatDomWatcher = null;
 let chatDomSyncTimer = null;
 let settledSwipeControlRefreshTimers = [];
+let swipeReadyObserver = null;
 // CHAT_CHANGED/CHAT_LOADED are the authoritative lifecycle signals. Keep
 // the filename they report separately from the context snapshot because
 // Connection Manager profile application can briefly leave getContext()
@@ -397,6 +398,23 @@ function isNativeGenerationUiReady() {
 
 function canInteractWithSwipeControls() {
     return !isGenerationInProgress() && isNativeGenerationUiReady();
+}
+
+function stopWaitingForSwipeUi() {
+    swipeReadyObserver?.disconnect();
+    swipeReadyObserver = null;
+}
+
+function waitForSwipeUi() {
+    if (swipeReadyObserver || !settings?.branchingChatsEnabled) return;
+    const send = document.getElementById('send_but');
+    swipeReadyObserver = new MutationObserver(() => {
+        if (!canInteractWithSwipeControls()) return;
+        stopWaitingForSwipeUi();
+        scheduleGraphSync(true);
+    });
+    swipeReadyObserver.observe(document.body, { attributeFilter: ['data-generating'] });
+    if (send) swipeReadyObserver.observe(send, { attributeFilter: ['style', 'class', 'hidden'] });
 }
 
 function scheduleSettledSwipeControlRefresh() {
@@ -2828,9 +2846,11 @@ function refreshMessageSwipeControls() {
     // the Send UI. Do not make a new swipe actionable in that handoff gap:
     // invoking regenerate there can leave core's send latch stranded.
     if (!canInteractWithSwipeControls()) {
+        waitForSwipeUi();
         chatElement.querySelectorAll('.stplus-branch-swipe-controls').forEach((controls) => controls.remove());
         return;
     }
+    stopWaitingForSwipeUi();
 
     const messageElements = [...chatElement.querySelectorAll(':scope > .mes[mesid]')];
     const liveMessageIds = new Set();
@@ -3794,6 +3814,7 @@ export function initialize(stContext, stSettings) {
 export function refresh() {
     if (!settings?.branchingChatsEnabled) {
         chatDomWatcher?.disconnect();
+        stopWaitingForSwipeUi();
         chatDomWatcher = null;
         window.clearTimeout(chatDomSyncTimer);
         window.clearTimeout(chatStateWatcherStopTimer);

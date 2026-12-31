@@ -157,6 +157,30 @@ test('branching leaves native Send and Stop ownership to SillyTavern', () => {
     assert.doesNotMatch(source, /activateSendButtons/);
 });
 
+test('late Send recovery refreshes previous message controls once and releases the observer', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../modules/branching-chats.js'), 'utf8');
+    let notify, ready = false, refreshes = 0, disconnects = 0;
+    const sandbox = {
+        document: { body: {}, getElementById: () => ({}) },
+        settings: { branchingChatsEnabled: true }, swipeReadyObserver: null,
+        canInteractWithSwipeControls: () => ready,
+        scheduleGraphSync: () => refreshes++,
+        MutationObserver: class {
+            constructor(callback) { notify = callback; }
+            observe() {}
+            disconnect() { disconnects++; }
+        },
+    };
+    vm.runInNewContext(source.slice(source.indexOf('function stopWaitingForSwipeUi()'), source.indexOf('function scheduleSettledSwipeControlRefresh()')) + 'waitForSwipeUi()', sandbox);
+    notify();
+    assert.equal(refreshes, 0);
+    ready = true;
+    notify();
+    assert.equal(refreshes, 1);
+    assert.equal(disconnects, 1);
+    assert.equal(sandbox.swipeReadyObserver, null);
+});
+
 test('swipe interaction stays blocked while native Send is settling after generation', () => {
     const api = loadApi();
     assert.equal(api.canInteractWithSwipeControls(), true);
