@@ -398,8 +398,14 @@ function isNativeGenerationUiReady() {
     return true;
 }
 
+function nativeSwipePending() {
+    // Native reserves swipe_id === swipes.length before the animation,
+    // MESSAGE_SWIPED and Generate. state() reads the live core binding.
+    return context?.swipe?.state?.() === 'swiping';
+}
+
 function canInteractWithSwipeControls() {
-    return !isGenerationInProgress() && isNativeGenerationUiReady();
+    return !nativeSwipePending() && !isGenerationInProgress() && isNativeGenerationUiReady();
 }
 
 function stopWaitingForSwipeUi() {
@@ -2064,7 +2070,7 @@ function mergeGeneratedSiblingIntoSwipe(message, parentId, sourceIndex) {
 }
 
 function syncGraph(force = false) {
-    if (!settings?.branchingChatsEnabled) return;
+    if (!settings?.branchingChatsEnabled || nativeSwipePending()) return;
     // The chat array is intentionally mutable during generation. Wait for
     // GENERATION_ENDED so streaming/reasoning updates cannot become nodes.
     // Chat-load state must never block this function: some ST paths do not
@@ -2847,6 +2853,7 @@ function getStoredNativeSwipeAction(messageIndex, direction) {
 }
 
 function refreshLiveSwipeNode(messageIndex) {
+    if (nativeSwipePending()) return false;
     const message = getChat()[messageIndex];
     if (!message || !graph?.nodes) return false;
     normalizeLiveSwipeState(message);
@@ -3127,9 +3134,9 @@ function hasAvailableContinuation(node) {
 function reconcileNativeSwipe() {
     const scrollAnchor = pendingNativeSwipeScrollAnchor;
     pendingNativeSwipeScrollAnchor = null;
-    if (isGenerationInProgress()) {
+    if (nativeSwipePending() || isGenerationInProgress()) {
         pendingNativeSwipeScrollAnchor = scrollAnchor;
-        window.setTimeout(reconcileNativeSwipe, SWIPE_SYNC_DELAY);
+        scheduleNativeSwipeReconciliation();
         return;
     }
     // A native swipe can be completed without GENERATION_ENDED. Clear the

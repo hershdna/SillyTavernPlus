@@ -189,6 +189,19 @@ test('swipe interaction stays blocked while native Send is settling after genera
     assert.equal(api.canInteractWithSwipeControls(), false);
 });
 
+test('a native overswipe reserves the next index before generation starts', () => {
+    const api = loadApi();
+    const message = { mes: 'second', swipe_id: 2, swipes: ['first', 'second'] };
+    let state = 'swiping';
+    api.setContext({ chat: [message], swipe: { state: () => state } });
+    api.setGraph({ nodes: {} });
+    assert.equal(api.canInteractWithSwipeControls(), false);
+    assert.equal(api.refreshLiveSwipeNode(0), false);
+    assert.equal(message.swipe_id, 2);
+    state = 'none';
+    assert.equal(api.canInteractWithSwipeControls(), true);
+});
+
 test('an out-of-range native swipe index is normalized to its visible variant', () => {
     const api = loadApi();
     const message = { mes: 'third', swipe_id: 4, swipes: ['first', 'second', 'third'] };
